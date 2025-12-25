@@ -104,9 +104,9 @@ type NodeGroup struct {
 	// ID of the node group on the cloud provider.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// MinSize of the node group on the cloud provider.
-	MinSize int32 `protobuf:"varint,2,opt,name=minSize,proto3" json:"minSize,omitempty"`
+	MinSize int32 `protobuf:"varint,2,opt,name=minSize,proto3,default=-1" json:"minSize,omitempty"`
 	// MaxSize of the node group on the cloud provider.
-	MaxSize int32 `protobuf:"varint,3,opt,name=maxSize,proto3" json:"maxSize,omitempty"`
+	MaxSize int32 `protobuf:"varint,3,opt,name=maxSize,proto3,default=-1" json:"maxSize,omitempty"`
 	// Debug returns a string containing all information regarding this node group.
 	Debug string `protobuf:"bytes,4,opt,name=debug,proto3" json:"debug,omitempty"`
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/rs/zerolog/log"
 
@@ -101,7 +102,12 @@ func (l *Loader) Reload(cfg config.AppConfig) error {
 		}
 
 		// Update device mappings
-		for port, dev := range provider.Devices {
+		for portStr, dev := range provider.Devices {
+			portInt, err := strconv.Atoi(portStr)
+			if err != nil {
+				log.Warn().Err(err).Str("port", portStr).Msg("invalid port number, skipping device")
+				continue
+			}
 			mac, _ := nodemanager.ParseMAC(dev.MAC)
 			group := dev.Group
 			if group == "" {
@@ -109,7 +115,7 @@ func (l *Loader) Reload(cfg config.AppConfig) error {
 			}
 			l.registry.UpdateDevice(dev.Name, nodemanager.DeviceInfo{
 				Name:  dev.Name,
-				Port:  port,
+				Port:  portInt,
 				MAC:   mac,
 				Group: group,
 			}, provider.Name)
@@ -223,7 +229,12 @@ func (l *Loader) buildProviderConfig(provider config.ProviderConfig) nodemanager
 		Devices:  make(map[string]nodemanager.DeviceInfo),
 	}
 
-	for port, dev := range provider.Devices {
+	for portStr, dev := range provider.Devices {
+		portInt, err := strconv.Atoi(portStr)
+		if err != nil {
+			log.Warn().Err(err).Str("port", portStr).Msg("invalid port number, skipping device")
+			continue
+		}
 		mac, _ := nodemanager.ParseMAC(dev.MAC)
 		group := dev.Group
 		if group == "" {
@@ -231,7 +242,7 @@ func (l *Loader) buildProviderConfig(provider config.ProviderConfig) nodemanager
 		}
 		providerCfg.Devices[dev.Name] = nodemanager.DeviceInfo{
 			Name:  dev.Name,
-			Port:  port,
+			Port:  portInt,
 			MAC:   mac,
 			Group: group,
 		}

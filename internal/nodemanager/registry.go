@@ -97,7 +97,7 @@ func (r *Registry) RegisterProvider(cfg ProviderConfig) error {
 			providerName: cfg.Name,
 			device:       dev,
 		}
-		log.Debug().Str("device", name).Str("provider", cfg.Name).Int("port", dev.Port).Msg("registered device")
+		log.Debug().Str("device", name).Str("group", dev.Group).Str("provider", cfg.Name).Int("port", dev.Port).Msg("registered device")
 	}
 
 	log.Info().Str("provider", cfg.Name).Str("type", string(cfg.Type)).Int("devices", len(cfg.Devices)).Msg("registered provider")

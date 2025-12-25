@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -27,26 +28,6 @@ import (
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/server"
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/store"
 )
-
-// CLIOverrides contains command-line flag overrides for backwards compatibility.
-type CLIOverrides struct {
-	Port              int
-	Debug             bool
-	Kubeconfig        string
-	DrainNodes        bool
-	ForceRemove       bool
-	PoECheckInterval  time.Duration
-	BootTimeout       time.Duration
-	BootMaxRetries    int
-	BootRetryInterval time.Duration
-	LeaderElection    bool
-	LeaseName         string
-	LeaseNamespace    string
-	LeaseDuration     time.Duration
-	RenewDeadline     time.Duration
-	RetryPeriod       time.Duration
-	MetricsPort       int
-}
 
 // App is the main application that orchestrates all components.
 type App struct {
@@ -71,11 +52,11 @@ type App struct {
 
 // New creates a new application instance.
 func New(configPath string) (*App, error) {
-	return NewWithOverrides(configPath, CLIOverrides{})
+	return NewWithOverrides(configPath)
 }
 
 // NewWithOverrides creates a new application instance with CLI overrides.
-func NewWithOverrides(configPath string, overrides CLIOverrides) (*App, error) {
+func NewWithOverrides(configPath string) (*App, error) {
 	// Load configuration
 	configManager, err := config.NewManager(configPath)
 	if err != nil {
@@ -84,9 +65,6 @@ func NewWithOverrides(configPath string, overrides CLIOverrides) (*App, error) {
 
 	// Apply environment overrides
 	configManager.ApplyEnvironmentOverrides()
-
-	// Apply CLI overrides
-	applyCLIOverrides(configManager, overrides)
 
 	cfg := configManager.Config()
 
@@ -183,9 +161,11 @@ func (a *App) initNodeManager() error {
 	// Create power API wrapper
 	powerAPI := a.createPowerAPI()
 
-	// Create drainer if enabled
+	// Create drainer if enabled - default to NoOp implementations
 	var drainerAPI drainer.DrainerAPI = &drainer.NoOpDrainer{}
 	var nodeLister drainer.NodeListerAPI = &drainer.NoOpNodeLister{}
+
+	log.Info().Bool("drainNodes", a.cfg.Kubernetes.DrainNodes).Bool("hasK8sClient", a.k8sClient != nil).Msg("initializing node manager")
 
 	if a.cfg.Kubernetes.DrainNodes && a.k8sClient != nil {
 		drainerCfg := drainer.Config{
@@ -198,6 +178,9 @@ func (a *App) initNodeManager() error {
 		d := drainer.New(a.k8sClient, drainerCfg)
 		drainerAPI = d
 		nodeLister = drainer.NewNodeLister(a.k8sClient)
+		log.Info().Msg("using real Drainer for node drain and removal")
+	} else {
+		log.Warn().Msg("nodes will NOT be drained or removed from cluster")
 	}
 
 	// Initialize node store with power API and drainer
@@ -568,15 +551,17 @@ func (a *App) toServerConfig() server.Config {
 	}
 
 	// Use Providers if Devices is empty (backwards compatibility)
-	providers := a.cfg.Devices
-	if len(providers) == 0 {
-		providers = a.cfg.Providers
-	}
+	providers := a.cfg.Providers
 
 	devices := make([]server.ProviderConfig, 0, len(providers))
 	for _, p := range providers {
 		devMap := make(map[int]server.DeviceConfig)
-		for port, dev := range p.Devices {
+		for portStr, dev := range p.Devices {
+			port, err := strconv.Atoi(portStr)
+			if err != nil {
+				log.Warn().Err(err).Str("port", portStr).Msg("invalid port number in config, skipping device")
+				continue
+			}
 			devMap[port] = server.DeviceConfig{
 				Name:  dev.Name,
 				MAC:   dev.MAC,
@@ -608,66 +593,4 @@ func convertResourceConfig(r config.ResourceConfig) server.ResourceConfig {
 		Pods:             r.Pods,
 		EphemeralStorage: r.EphemeralStorage,
 	}
-}
-
-// applyCLIOverrides applies command-line flag overrides to the configuration.
-func applyCLIOverrides(m *config.Manager, o CLIOverrides) {
-	cfg := m.Config()
-
-	// Server overrides
-	if o.Port > 0 {
-		cfg.Server.Port = o.Port
-	}
-	if o.Debug {
-		cfg.Server.Debug = true
-	}
-
-	// Kubernetes overrides
-	if o.Kubeconfig != "" {
-		cfg.Kubernetes.Kubeconfig = o.Kubeconfig
-	}
-	cfg.Kubernetes.DrainNodes = o.DrainNodes
-	cfg.Kubernetes.ForceRemove = o.ForceRemove
-
-	// Leader election overrides
-	if o.LeaderElection {
-		cfg.Kubernetes.LeaderElection.Enabled = true
-	}
-	if o.LeaseName != "" {
-		cfg.Kubernetes.LeaderElection.LeaseName = o.LeaseName
-	}
-	if o.LeaseNamespace != "" {
-		cfg.Kubernetes.LeaderElection.LeaseNamespace = o.LeaseNamespace
-	}
-	if o.LeaseDuration > 0 {
-		cfg.Kubernetes.LeaderElection.LeaseDuration = o.LeaseDuration
-	}
-	if o.RenewDeadline > 0 {
-		cfg.Kubernetes.LeaderElection.RenewDeadline = o.RenewDeadline
-	}
-	if o.RetryPeriod > 0 {
-		cfg.Kubernetes.LeaderElection.RetryPeriod = o.RetryPeriod
-	}
-
-	// NodeManager overrides
-	if o.PoECheckInterval > 0 {
-		cfg.NodeManager.PoEChecker.Enabled = true
-		cfg.NodeManager.PoEChecker.Interval = o.PoECheckInterval
-	}
-	if o.BootTimeout > 0 {
-		cfg.NodeManager.BootRetry.Timeout = o.BootTimeout
-	}
-	if o.BootMaxRetries > 0 {
-		cfg.NodeManager.BootRetry.MaxRetries = o.BootMaxRetries
-	}
-	if o.BootRetryInterval > 0 {
-		cfg.NodeManager.BootRetry.RetryInterval = o.BootRetryInterval
-	}
-
-	// Metrics overrides
-	if o.MetricsPort > 0 {
-		cfg.Observability.Metrics.Port = o.MetricsPort
-	}
-
-	m.SetConfig(cfg)
 }

@@ -3,6 +3,7 @@ package drainer
 import (
 	"context"
 
+	"github.com/rs/zerolog/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -54,16 +55,19 @@ type NoOpDrainer struct{}
 
 // DrainAndRemove does nothing and returns success.
 func (n *NoOpDrainer) DrainAndRemove(ctx context.Context, nodeName string) (bool, error) {
+	log.Warn().Str("node", nodeName).Msg("NoOpDrainer.DrainAndRemove called - node will NOT be drained or removed from cluster")
 	return true, nil
 }
 
 // Drain does nothing and returns success.
 func (n *NoOpDrainer) Drain(ctx context.Context, nodeName string) (bool, error) {
+	log.Warn().Str("node", nodeName).Msg("NoOpDrainer.Drain called - node will NOT be drained")
 	return true, nil
 }
 
 // Remove does nothing and returns success.
 func (n *NoOpDrainer) Remove(ctx context.Context, nodeName string) (bool, error) {
+	log.Warn().Str("node", nodeName).Msg("NoOpDrainer.Remove called - node will NOT be removed from cluster")
 	return true, nil
 }
 

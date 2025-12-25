@@ -108,16 +108,11 @@ func (m *Manager) load() error {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return fmt.Errorf("parse config file: %w", err)
 	}
-
-	// Handle legacy 'devices' field
-	if len(cfg.Devices) > 0 && len(cfg.Providers) == 0 {
-		cfg.Providers = cfg.Devices
-		cfg.Devices = nil
-	}
+	log.Debug().Any("config", cfg).Msg("parsed config")
 
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.config = cfg
-	m.mu.Unlock()
 
 	return nil
 }
@@ -199,14 +194,14 @@ func (m *Manager) ApplyEnvironmentOverrides() {
 	defer m.mu.Unlock()
 
 	// Server overrides
-	if v := os.Getenv("METALPROVIDER_PORT"); v != "" {
+	if v := os.Getenv("GRPCPROVIDER_PORT"); v != "" {
 		var port int
 		if _, err := fmt.Sscanf(v, "%d", &port); err == nil {
 			m.config.Server.Port = port
 		}
 	}
 
-	if v := os.Getenv("METALPROVIDER_DEBUG"); v == "true" || v == "1" {
+	if v := os.Getenv("GRPCPROVIDER_DEBUG"); v == "true" || v == "1" {
 		m.config.Server.Debug = true
 	}
 

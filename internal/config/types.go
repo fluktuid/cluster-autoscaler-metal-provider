@@ -23,9 +23,6 @@ type AppConfig struct {
 
 	// Providers is a list of power providers (switches, WOL broadcasters)
 	Providers []ProviderConfig `yaml:"providers"`
-
-	// Legacy: Devices is an alias for Providers for backwards compatibility
-	Devices []ProviderConfig `yaml:"devices,omitempty"`
 }
 
 // ServerConfig holds gRPC server settings.
@@ -41,7 +38,7 @@ type KubernetesConfig struct {
 	// Kubeconfig path (empty for in-cluster)
 	Kubeconfig string `yaml:"kubeconfig"`
 	// DrainNodes enables draining nodes before power off
-	DrainNodes bool `yaml:"drainNodes"`
+	DrainNodes bool `yaml:"drainNodes" default:"true"`
 	// ForceRemove forces node removal even if pods cannot be evicted gracefully
 	ForceRemove bool `yaml:"forceRemove"`
 	// LeaderElection configuration
@@ -171,11 +168,11 @@ type WOLDeviceConfig struct {
 
 // ProviderConfig represents a power provider from the config file.
 type ProviderConfig struct {
-	Name        string               `yaml:"name"`
-	IP          string               `yaml:"ip"`
-	Type        string               `yaml:"type"`
-	Credentials CredentialsConfig    `yaml:"credentials"`
-	Devices     map[int]DeviceConfig `yaml:"devices"` // port -> device
+	Name        string                  `yaml:"name"`
+	IP          string                  `yaml:"ip"`
+	Type        string                  `yaml:"type"`
+	Credentials CredentialsConfig       `yaml:"credentials"`
+	Devices     map[string]DeviceConfig `yaml:"devices"` // port -> device
 }
 
 // CredentialsConfig holds authentication credentials.

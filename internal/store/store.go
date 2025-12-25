@@ -26,8 +26,8 @@ func NewNodeStore(power server.PowerAPI) *NodeStore {
 	return &NodeStore{
 		groups:     make(map[string]*NodeGroupHandler),
 		power:      power,
-		drainer:    &drainer.NoOpDrainer{},
-		nodeLister: &drainer.NoOpNodeLister{},
+		drainer:    &drainer.Drainer{},
+		nodeLister: &drainer.NodeLister{},
 	}
 }
 
@@ -37,17 +37,17 @@ func NewNodeStoreWithDrainer(power server.PowerAPI, d drainer.DrainerAPI) *NodeS
 		groups:     make(map[string]*NodeGroupHandler),
 		power:      power,
 		drainer:    d,
-		nodeLister: &drainer.NoOpNodeLister{},
+		nodeLister: &drainer.NodeLister{},
 	}
 }
 
 // NewNodeStoreWithDrainerAndLister creates a new NodeStore with power controller, drainer, and node lister.
 func NewNodeStoreWithDrainerAndLister(power server.PowerAPI, d drainer.DrainerAPI, lister drainer.NodeListerAPI) *NodeStore {
 	if d == nil {
-		d = &drainer.NoOpDrainer{}
+		d = &drainer.Drainer{}
 	}
 	if lister == nil {
-		lister = &drainer.NoOpNodeLister{}
+		lister = &drainer.NodeLister{}
 	}
 	return &NodeStore{
 		groups:     make(map[string]*NodeGroupHandler),
@@ -309,17 +309,20 @@ func (h *NodeGroupHandler) Delete(ctx context.Context, nodes []string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	log.Info().Str("group", h.id).Strs("nodes", nodes).Msg("Delete called for nodes")
+
 	for _, node := range nodes {
 		// Extract device name from node name
 		device := h.extractDeviceName(node)
 		if device == "" {
-			log.Warn().Str("node", node).Msg("could not find device for node")
+			log.Warn().Str("node", node).Strs("devices", h.devices).Msg("could not find device for node, available devices listed")
 			continue
 		}
 
 		// Drain and remove the node from cluster before powering off
-		log.Info().Str("group", h.id).Str("device", device).Str("node", node).Msg("draining and removing node from cluster")
+		log.Info().Str("group", h.id).Str("device", device).Str("node", node).Msg("calling DrainAndRemove for node")
 		ok, err := h.drainer.DrainAndRemove(ctx, node)
+		log.Info().Str("node", node).Bool("ok", ok).Err(err).Msg("DrainAndRemove returned")
 		if err != nil {
 			// Return error to cluster-autoscaler so it can retry later
 			// The node has been uncordoned by the drainer
@@ -341,6 +344,7 @@ func (h *NodeGroupHandler) Delete(ctx context.Context, nodes []string) error {
 		}
 
 		delete(h.nodes, device)
+		log.Info().Str("group", h.id).Str("device", device).Str("node", node).Msg("node successfully removed and device powered off")
 	}
 
 	return nil

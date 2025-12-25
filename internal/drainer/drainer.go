@@ -74,52 +74,59 @@ func New(client kubernetes.Interface, config Config) *Drainer {
 // Returns (false, nil) if the operation is not possible due to permissions.
 // Returns (false, error) if draining fails - the node will be uncordoned.
 func (d *Drainer) DrainAndRemove(ctx context.Context, nodeName string) (bool, error) {
-	log.Info().Str("node", nodeName).Bool("skipDrain", d.config.SkipDrain).Msg("starting drain and remove process")
+	log.Info().Str("node", nodeName).Bool("skipDrain", d.config.SkipDrain).Msg("DrainAndRemove: starting drain and remove process")
 
 	// Step 1: Cordon the node (mark as unschedulable)
+	log.Debug().Str("node", nodeName).Msg("DrainAndRemove: Step 1 - cordoning node")
 	ok, err := d.cordonNode(ctx, nodeName)
 	if err != nil {
+		log.Error().Err(err).Str("node", nodeName).Msg("DrainAndRemove: failed to cordon node")
 		return false, fmt.Errorf("failed to cordon node %s: %w", nodeName, err)
 	}
 	if !ok {
-		log.Warn().Str("node", nodeName).Msg("cordoning not possible, skipping drain and remove")
+		log.Warn().Str("node", nodeName).Msg("DrainAndRemove: cordoning not possible, skipping drain and remove")
 		return false, nil
 	}
+	log.Info().Str("node", nodeName).Msg("DrainAndRemove: node cordoned successfully")
 
 	// Step 2: Drain the node (evict all pods) - skip if SkipDrain is set
 	if !d.config.SkipDrain {
+		log.Debug().Str("node", nodeName).Msg("DrainAndRemove: Step 2 - draining node")
 		ok, err = d.drainNode(ctx, nodeName)
 		if err != nil {
 			// Uncordon node on failure to avoid leaving it in a bad state
-			log.Warn().Err(err).Str("node", nodeName).Msg("drain failed, uncordoning node")
+			log.Warn().Err(err).Str("node", nodeName).Msg("DrainAndRemove: drain failed, uncordoning node")
 			if uncordonErr := d.uncordonNode(ctx, nodeName); uncordonErr != nil {
-				log.Error().Err(uncordonErr).Str("node", nodeName).Msg("failed to uncordon node after drain failure")
+				log.Error().Err(uncordonErr).Str("node", nodeName).Msg("DrainAndRemove: failed to uncordon node after drain failure")
 			}
 			return false, fmt.Errorf("failed to drain node %s: %w", nodeName, err)
 		}
 		if !ok {
 			// Uncordon node if draining was not possible (e.g., permissions)
-			log.Warn().Str("node", nodeName).Msg("draining not possible, uncordoning node")
+			log.Warn().Str("node", nodeName).Msg("DrainAndRemove: draining not possible, uncordoning node")
 			if uncordonErr := d.uncordonNode(ctx, nodeName); uncordonErr != nil {
-				log.Error().Err(uncordonErr).Str("node", nodeName).Msg("failed to uncordon node")
+				log.Error().Err(uncordonErr).Str("node", nodeName).Msg("DrainAndRemove: failed to uncordon node")
 			}
 			return false, nil
 		}
+		log.Info().Str("node", nodeName).Msg("DrainAndRemove: node drained successfully")
 	} else {
-		log.Info().Str("node", nodeName).Msg("skipping drain step as configured")
+		log.Info().Str("node", nodeName).Msg("DrainAndRemove: skipping drain step as configured")
 	}
 
 	// Step 3: Remove the node from the cluster
+	log.Debug().Str("node", nodeName).Msg("DrainAndRemove: Step 3 - deleting node from cluster")
 	ok, err = d.deleteNode(ctx, nodeName)
 	if err != nil {
+		log.Error().Err(err).Str("node", nodeName).Msg("DrainAndRemove: failed to delete node")
 		return false, fmt.Errorf("failed to delete node %s: %w", nodeName, err)
 	}
 	if !ok {
-		log.Warn().Str("node", nodeName).Msg("node deletion not possible")
+		log.Warn().Str("node", nodeName).Msg("DrainAndRemove: node deletion not possible (likely missing permissions)")
 		return false, nil
 	}
 
-	log.Info().Str("node", nodeName).Msg("node successfully drained and removed")
+	log.Info().Str("node", nodeName).Msg("DrainAndRemove: node successfully drained and removed from cluster")
 	return true, nil
 }
 
@@ -442,7 +449,7 @@ func (d *Drainer) waitForPodsDeleted(ctx context.Context, nodeName string, podsT
 // deleteNode removes the node from the cluster.
 // Returns (false, nil) if deletion is not possible due to permissions.
 func (d *Drainer) deleteNode(ctx context.Context, nodeName string) (bool, error) {
-	log.Debug().Str("node", nodeName).Msg("deleting node from cluster")
+	log.Info().Str("node", nodeName).Msg("deleting node from cluster")
 
 	err := retry.DoNoResult(ctx, "delete node", func(ctx context.Context) error {
 		return d.client.CoreV1().Nodes().Delete(ctx, nodeName, metav1.DeleteOptions{})
@@ -455,9 +462,10 @@ func (d *Drainer) deleteNode(ctx context.Context, nodeName string) (bool, error)
 		if retry.IsContextCanceled(err) {
 			return false, fmt.Errorf("context canceled while deleting node: %w", err)
 		}
+		log.Error().Err(err).Str("node", nodeName).Msg("failed to delete node from cluster")
 		return false, fmt.Errorf("failed to delete node: %w", err)
 	}
 
-	log.Info().Str("node", nodeName).Msg("node deleted from cluster")
+	log.Info().Str("node", nodeName).Msg("node successfully deleted from cluster")
 	return true, nil
 }
