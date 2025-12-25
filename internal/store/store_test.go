@@ -170,7 +170,7 @@ func TestNodeStore_SyncWithCluster(t *testing.T) {
 		nodes: []string{"cluster-node-1", "cluster-node-2", "other-host"},
 	}
 
-	s := NewNodeStoreWithDrainerAndLister(power, nil, lister)
+	s := NewNodeStoreWithNodeCleanerAndLister(power, nil, lister)
 	s.RegisterGroup("group-a", []string{"node-1", "node-2", "node-3"}, 0, 3)
 	s.RegisterGroup("group-b", []string{"other-host", "different"}, 0, 2)
 

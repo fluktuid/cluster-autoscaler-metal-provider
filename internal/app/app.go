@@ -20,8 +20,8 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/config"
-	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/drainer"
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/k8s"
+	drainer "github.com/tuxig/cluster-autoscaler-metal-provider/internal/nodeCleaner"
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/nodemanager"
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/observability"
 	pb "github.com/tuxig/cluster-autoscaler-metal-provider/internal/protos"
@@ -162,7 +162,7 @@ func (a *App) initNodeManager() error {
 	powerAPI := a.createPowerAPI()
 
 	// Create drainer if enabled - default to NoOp implementations
-	var drainerAPI drainer.DrainerAPI = &drainer.NoOpDrainer{}
+	var drainerAPI drainer.NodeCleanerAPI = &drainer.NoOpNodeCleaner{}
 	var nodeLister drainer.NodeListerAPI = &drainer.NoOpNodeLister{}
 
 	log.Info().Bool("drainNodes", a.cfg.Kubernetes.DrainNodes).Bool("hasK8sClient", a.k8sClient != nil).Msg("initializing node manager")
@@ -184,7 +184,7 @@ func (a *App) initNodeManager() error {
 	}
 
 	// Initialize node store with power API and drainer
-	a.nodeStore = store.NewNodeStoreWithDrainerAndLister(powerAPI, drainerAPI, nodeLister)
+	a.nodeStore = store.NewNodeStoreWithNodeCleanerAndLister(powerAPI, drainerAPI, nodeLister)
 
 	// Load providers and devices from config
 	loader := NewLoader(a.registry, a.nodeStore, a.metrics)

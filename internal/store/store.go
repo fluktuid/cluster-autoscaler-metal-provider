@@ -8,52 +8,52 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/drainer"
+	nodeCleaner "github.com/tuxig/cluster-autoscaler-metal-provider/internal/nodeCleaner"
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/server"
 )
 
 // NodeStore implements server.Store with in-memory storage.
 type NodeStore struct {
-	mu         sync.RWMutex
-	groups     map[string]*NodeGroupHandler
-	power      server.PowerAPI
-	drainer    drainer.DrainerAPI
-	nodeLister drainer.NodeListerAPI
+	mu          sync.RWMutex
+	groups      map[string]*NodeGroupHandler
+	power       server.PowerAPI
+	nodeCleaner nodeCleaner.NodeCleanerAPI
+	nodeLister  nodeCleaner.NodeListerAPI
 }
 
 // NewNodeStore creates a new NodeStore with a power controller.
 func NewNodeStore(power server.PowerAPI) *NodeStore {
 	return &NodeStore{
-		groups:     make(map[string]*NodeGroupHandler),
-		power:      power,
-		drainer:    &drainer.Drainer{},
-		nodeLister: &drainer.NodeLister{},
+		groups:      make(map[string]*NodeGroupHandler),
+		power:       power,
+		nodeCleaner: &nodeCleaner.NodeCleaner{},
+		nodeLister:  &nodeCleaner.NodeLister{},
 	}
 }
 
-// NewNodeStoreWithDrainer creates a new NodeStore with a power controller and drainer.
-func NewNodeStoreWithDrainer(power server.PowerAPI, d drainer.DrainerAPI) *NodeStore {
+// NewNodeStoreWithNodeCleaner creates a new NodeStore with a power controller and nodeCleaner.
+func NewNodeStoreWithNodeCleaner(power server.PowerAPI, d nodeCleaner.NodeCleanerAPI) *NodeStore {
 	return &NodeStore{
-		groups:     make(map[string]*NodeGroupHandler),
-		power:      power,
-		drainer:    d,
-		nodeLister: &drainer.NodeLister{},
+		groups:      make(map[string]*NodeGroupHandler),
+		power:       power,
+		nodeCleaner: d,
+		nodeLister:  &nodeCleaner.NodeLister{},
 	}
 }
 
-// NewNodeStoreWithDrainerAndLister creates a new NodeStore with power controller, drainer, and node lister.
-func NewNodeStoreWithDrainerAndLister(power server.PowerAPI, d drainer.DrainerAPI, lister drainer.NodeListerAPI) *NodeStore {
+// NewNodeStoreWithNodeCleanerAndLister creates a new NodeStore with power controller, nodeCleaner, and node lister.
+func NewNodeStoreWithNodeCleanerAndLister(power server.PowerAPI, d nodeCleaner.NodeCleanerAPI, lister nodeCleaner.NodeListerAPI) *NodeStore {
 	if d == nil {
-		d = &drainer.Drainer{}
+		d = &nodeCleaner.NodeCleaner{}
 	}
 	if lister == nil {
-		lister = &drainer.NodeLister{}
+		lister = &nodeCleaner.NodeLister{}
 	}
 	return &NodeStore{
-		groups:     make(map[string]*NodeGroupHandler),
-		power:      power,
-		drainer:    d,
-		nodeLister: lister,
+		groups:      make(map[string]*NodeGroupHandler),
+		power:       power,
+		nodeCleaner: d,
+		nodeLister:  lister,
 	}
 }
 
@@ -102,13 +102,13 @@ func (s *NodeStore) UpdateGroup(id string, devices []string, minSize, maxSize in
 	}
 
 	s.groups[id] = &NodeGroupHandler{
-		id:      id,
-		devices: devices,
-		nodes:   activeNodes,
-		power:   s.power,
-		drainer: s.drainer,
-		minSize: minSize,
-		maxSize: maxSize,
+		id:          id,
+		devices:     devices,
+		nodes:       activeNodes,
+		power:       s.power,
+		nodeCleaner: s.nodeCleaner,
+		minSize:     minSize,
+		maxSize:     maxSize,
 	}
 
 	log.Info().
@@ -161,13 +161,13 @@ func (s *NodeStore) RegisterGroup(id string, devices []string, minSize, maxSize 
 	}
 
 	s.groups[id] = &NodeGroupHandler{
-		id:      id,
-		devices: devices,
-		nodes:   make(map[string]bool),
-		power:   s.power,
-		drainer: s.drainer,
-		minSize: minSize,
-		maxSize: maxSize,
+		id:          id,
+		devices:     devices,
+		nodes:       make(map[string]bool),
+		power:       s.power,
+		nodeCleaner: s.nodeCleaner,
+		minSize:     minSize,
+		maxSize:     maxSize,
 	}
 	log.Info().
 		Str("group", id).
@@ -237,14 +237,14 @@ func (s *NodeStore) NodeGroupForNode(nodeName string) (server.NodeGroup, error) 
 
 // NodeGroupHandler implements server.NodeGroup.
 type NodeGroupHandler struct {
-	mu      sync.RWMutex
-	id      string
-	devices []string        // all possible devices in this group
-	nodes   map[string]bool // currently active nodes
-	power   server.PowerAPI
-	drainer drainer.DrainerAPI
-	minSize int
-	maxSize int
+	mu          sync.RWMutex
+	id          string
+	devices     []string        // all possible devices in this group
+	nodes       map[string]bool // currently active nodes
+	power       server.PowerAPI
+	nodeCleaner nodeCleaner.NodeCleanerAPI
+	minSize     int
+	maxSize     int
 }
 
 // Id returns the unique identifier for this node group.
@@ -321,17 +321,17 @@ func (h *NodeGroupHandler) Delete(ctx context.Context, nodes []string) error {
 
 		// Drain and remove the node from cluster before powering off
 		log.Info().Str("group", h.id).Str("device", device).Str("node", node).Msg("calling DrainAndRemove for node")
-		ok, err := h.drainer.DrainAndRemove(ctx, node)
+		ok, err := h.nodeCleaner.DrainAndRemove(ctx, node)
 		log.Info().Str("node", node).Bool("ok", ok).Err(err).Msg("DrainAndRemove returned")
 		if err != nil {
 			// Return error to cluster-autoscaler so it can retry later
-			// The node has been uncordoned by the drainer
+			// The node has been uncordoned by the nodeCleaner
 			log.Error().Err(err).Str("node", node).Msg("failed to drain node, reporting error to cluster-autoscaler")
 			return fmt.Errorf("failed to drain and remove node %s: %w", node, err)
 		}
 		if !ok {
 			// Draining not possible (e.g., missing permissions), skip this node
-			// The node has been uncordoned by the drainer
+			// The node has been uncordoned by the nodeCleaner
 			log.Warn().Str("node", node).Msg("drain and remove not possible (missing permissions), skipping node")
 			continue
 		}

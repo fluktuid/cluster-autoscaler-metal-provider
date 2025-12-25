@@ -32,8 +32,8 @@ func TestDefaultConfig(t *testing.T) {
 	}
 }
 
-func TestNoOpDrainer(t *testing.T) {
-	d := &NoOpDrainer{}
+func TestNoOpNodeCleaner(t *testing.T) {
+	d := &NoOpNodeCleaner{}
 	ctx := context.Background()
 
 	ok, err := d.DrainAndRemove(ctx, "test-node")
@@ -143,7 +143,7 @@ func TestDeleteNode(t *testing.T) {
 }
 
 func TestFilterPodsForEviction(t *testing.T) {
-	d := &Drainer{
+	d := &NodeCleaner{
 		config: DefaultConfig(),
 	}
 
@@ -192,7 +192,7 @@ func TestFilterPodsForEviction(t *testing.T) {
 }
 
 func TestIsDaemonSetPod(t *testing.T) {
-	d := &Drainer{}
+	d := &NodeCleaner{}
 
 	tests := []struct {
 		name     string
@@ -243,7 +243,7 @@ func TestIsDaemonSetPod(t *testing.T) {
 }
 
 func TestHasLocalStorage(t *testing.T) {
-	d := &Drainer{}
+	d := &NodeCleaner{}
 
 	tests := []struct {
 		name     string

@@ -10,8 +10,8 @@ import (
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/k8s"
 )
 
-// NewInCluster creates a new Drainer using in-cluster configuration.
-func NewInCluster(config Config) (*Drainer, error) {
+// NewInCluster creates a new NodeCleaner using in-cluster configuration.
+func NewInCluster(config Config) (*NodeCleaner, error) {
 	client, err := k8s.NewInClusterClient()
 	if err != nil {
 		return nil, err
@@ -19,8 +19,8 @@ func NewInCluster(config Config) (*Drainer, error) {
 	return New(client, config), nil
 }
 
-// NewFromKubeconfig creates a new Drainer from a kubeconfig file.
-func NewFromKubeconfig(kubeconfigPath string, config Config) (*Drainer, error) {
+// NewFromKubeconfig creates a new NodeCleaner from a kubeconfig file.
+func NewFromKubeconfig(kubeconfigPath string, config Config) (*NodeCleaner, error) {
 	client, err := k8s.NewClientFromKubeconfig(kubeconfigPath)
 	if err != nil {
 		return nil, err
@@ -28,13 +28,13 @@ func NewFromKubeconfig(kubeconfigPath string, config Config) (*Drainer, error) {
 	return New(client, config), nil
 }
 
-// DrainerAPI defines the interface for draining operations.
+// NodeCleanerAPI defines the interface for draining operations.
 // This can be used for dependency injection and testing.
 // Methods return (success bool, err error):
 // - (true, nil): operation completed successfully
 // - (false, nil): operation was not possible (e.g., no permissions) but not fatal
 // - (false, err): operation failed with an error
-type DrainerAPI interface {
+type NodeCleanerAPI interface {
 	// DrainAndRemove drains a node and removes it from the cluster.
 	// Returns (false, nil) if draining is not possible due to permissions.
 	DrainAndRemove(ctx context.Context, nodeName string) (bool, error)
@@ -46,33 +46,33 @@ type DrainerAPI interface {
 	Remove(ctx context.Context, nodeName string) (bool, error)
 }
 
-// Ensure Drainer implements DrainerAPI
-var _ DrainerAPI = (*Drainer)(nil)
+// Ensure NodeCleaner implements NodeCleanerAPI
+var _ NodeCleanerAPI = (*NodeCleaner)(nil)
 
-// NoOpDrainer is a drainer that does nothing.
+// NoOpNodeCleaner is a drainer that does nothing.
 // Useful for testing or when running outside a cluster.
-type NoOpDrainer struct{}
+type NoOpNodeCleaner struct{}
 
 // DrainAndRemove does nothing and returns success.
-func (n *NoOpDrainer) DrainAndRemove(ctx context.Context, nodeName string) (bool, error) {
-	log.Warn().Str("node", nodeName).Msg("NoOpDrainer.DrainAndRemove called - node will NOT be drained or removed from cluster")
+func (n *NoOpNodeCleaner) DrainAndRemove(ctx context.Context, nodeName string) (bool, error) {
+	log.Warn().Str("node", nodeName).Msg("NoOpNodeCleaner.DrainAndRemove called - node will NOT be drained or removed from cluster")
 	return true, nil
 }
 
 // Drain does nothing and returns success.
-func (n *NoOpDrainer) Drain(ctx context.Context, nodeName string) (bool, error) {
-	log.Warn().Str("node", nodeName).Msg("NoOpDrainer.Drain called - node will NOT be drained")
+func (n *NoOpNodeCleaner) Drain(ctx context.Context, nodeName string) (bool, error) {
+	log.Warn().Str("node", nodeName).Msg("NoOpNodeCleaner.Drain called - node will NOT be drained")
 	return true, nil
 }
 
 // Remove does nothing and returns success.
-func (n *NoOpDrainer) Remove(ctx context.Context, nodeName string) (bool, error) {
-	log.Warn().Str("node", nodeName).Msg("NoOpDrainer.Remove called - node will NOT be removed from cluster")
+func (n *NoOpNodeCleaner) Remove(ctx context.Context, nodeName string) (bool, error) {
+	log.Warn().Str("node", nodeName).Msg("NoOpNodeCleaner.Remove called - node will NOT be removed from cluster")
 	return true, nil
 }
 
-// Ensure NoOpDrainer implements DrainerAPI
-var _ DrainerAPI = (*NoOpDrainer)(nil)
+// Ensure NoOpNodeCleaner implements NodeCleanerAPI
+var _ NodeCleanerAPI = (*NoOpNodeCleaner)(nil)
 
 // NodeLister provides methods for listing cluster nodes.
 type NodeLister struct {
