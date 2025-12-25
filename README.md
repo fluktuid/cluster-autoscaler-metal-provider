@@ -1,7 +1,5 @@
 # Cluster Autoscaler Metal Provider
 
-![Build Status](https://img.shields.io/badge/build-passing-brightgreen)
-
 This project implements an external [Cluster Autoscaler](https://github.com/kubernetes/autoscaler) provider for bare-metal nodes.
 It enables you to scale up and down your physical physical machines.
 This relies on Wake-on-LAN (WoL) or poe-devices with an api (e.g. a switch).
