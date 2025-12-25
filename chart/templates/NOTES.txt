@@ -1,0 +1,28 @@
+1. Get the application URL by running these commands:
+{{- if contains "ClusterIP" .Values.service.type }}
+  export POD_NAME=$(kubectl get pods --namespace {{ .Release.Namespace }} -l "app.kubernetes.io/name={{ include "cluster-autoscaler-metal-provider.name" . }},app.kubernetes.io/instance={{ .Release.Name }}" -o jsonpath="{.items[0].metadata.name}")
+  export CONTAINER_PORT=$(kubectl get pod --namespace {{ .Release.Namespace }} $POD_NAME -o jsonpath="{.spec.containers[0].ports[0].containerPort}")
+  echo "gRPC server available at 127.0.0.1:{{ .Values.service.port }}"
+  kubectl --namespace {{ .Release.Namespace }} port-forward $POD_NAME {{ .Values.service.port }}:$CONTAINER_PORT
+{{- else if contains "NodePort" .Values.service.type }}
+  export NODE_PORT=$(kubectl get --namespace {{ .Release.Namespace }} -o jsonpath="{.spec.ports[0].nodePort}" services {{ include "cluster-autoscaler-metal-provider.fullname" . }})
+  export NODE_IP=$(kubectl get nodes --namespace {{ .Release.Namespace }} -o jsonpath="{.items[0].status.addresses[0].address}")
+  echo "gRPC server available at $NODE_IP:$NODE_PORT"
+{{- else if contains "LoadBalancer" .Values.service.type }}
+  NOTE: It may take a few minutes for the LoadBalancer IP to be available.
+        You can watch the status by running 'kubectl get --namespace {{ .Release.Namespace }} svc -w {{ include "cluster-autoscaler-metal-provider.fullname" . }}'
+  export SERVICE_IP=$(kubectl get svc --namespace {{ .Release.Namespace }} {{ include "cluster-autoscaler-metal-provider.fullname" . }} --template "{{"{{ range (index .status.loadBalancer.ingress 0) }}{{.}}{{ end }}"}}")
+  echo "gRPC server available at $SERVICE_IP:{{ .Values.service.port }}"
+{{- end }}
+
+2. The cluster-autoscaler-metal-provider is configured with:
+   - Replicas: {{ .Values.replicaCount }}
+   - Leader Election: {{ .Values.leaderElection.enabled }}
+   - gRPC Port: {{ .Values.server.port }}
+
+3. To configure for cluster-autoscaler, use:
+   --cloud-provider=externalgrpc
+   --cloud-config=/path/to/cloudconfig.yml
+
+   Where cloudconfig.yml contains:
+   address: {{ include "cluster-autoscaler-metal-provider.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.service.port }}

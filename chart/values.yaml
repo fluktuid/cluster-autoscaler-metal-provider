@@ -1,0 +1,177 @@
+# Default values for cluster-autoscaler-metal-provider.
+# This is a YAML-formatted file.
+# Declare variables to be passed into your templates.
+
+replicaCount: 2
+
+image:
+  repository: ghcr.io/fluktuid/cluster-autoscaler-metal-provider
+  pullPolicy: Always
+  # Overrides the image tag whose default is the chart appVersion.
+  tag: "latest"
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  # Specifies whether a service account should be created
+  create: true
+  # Annotations to add to the service account
+  annotations: {}
+  # The name of the service account to use.
+  # If not set and create is true, a name is generated using the fullname template
+  name: ""
+
+# Pod annotations
+podAnnotations: {}
+
+# Pod security context
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+
+# Container security context
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 50051
+  targetPort: grpc
+
+resources:
+  limits:
+    cpu: 200m
+    memory: 16Mi
+  requests:
+    cpu: 50m
+    memory: 16Mi
+
+# Leader election settings
+# mustn't be configured normally
+leaderElection:
+  enabled: true
+  leaseName: cluster-autoscaler-metal-provider
+
+# gRPC server settings
+server:
+  port: 50051
+  debug: true
+
+# PodDisruptionBudget settings
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: "10%"
+
+# Node selector for pod scheduling
+nodeSelector: {}
+
+# Tolerations for pod scheduling
+tolerations: []
+
+# Affinity rules for pod scheduling
+affinity: {}
+
+# RBAC settings
+rbac:
+  # Create ClusterRole and ClusterRoleBinding
+  create: true
+
+# Lease settings for leader election
+lease:
+  # Create the Lease resource
+  create: true
+
+# cluster-autoscaler-metal-provider configuration
+config:
+  # Node groups define scaling limits for cluster-autoscaler
+  nodeGroups: {}
+    # controlplane: # please do not autoscale the controlplane 
+    #   min: 1
+    #   max: 1
+    #   template:
+    #     capacity:
+    #       cpu: "4"
+    #       memory: "8Gi"
+    #       pods: "110"
+    #       ephemeralStorage: "64Gi"
+    #     allocatable:
+    #       cpu: "3800m"
+    #       memory: "7Gi"
+    #       pods: "110"
+    #       ephemeralStorage: "40Gi"
+    #     architecture: "arm64"
+    #     operatingSystem: "linux"
+    # system-worker:
+    #   min: 1
+    #   max: 1
+    #   template:
+    #     capacity:
+    #       cpu: "4"
+    #       memory: "8Gi"
+    #       pods: "110"
+    #       ephemeralStorage: "64Gi"
+    #     allocatable:
+    #       cpu: "3800m"
+    #       memory: "7Gi"
+    #       pods: "110"
+    #       ephemeralStorage: "40Gi"
+    #     architecture: "arm64"
+    #     operatingSystem: "linux"
+    # default:
+    #   min: 0
+    #   max: 7
+    #   template:
+    #     labels:
+    #       node-role.kubernetes.io/worker: ""
+    #     capacity:
+    #       cpu: "4"
+    #       memory: "8Gi"
+    #       pods: "110"
+    #       ephemeralStorage: "64Gi"
+    #     allocatable:
+    #       cpu: "3800m"
+    #       memory: "7Gi"
+    #       pods: "110"
+    #       ephemeralStorage: "40Gi"
+    #     architecture: "arm64"
+    #     operatingSystem: "linux"
+
+  # Provider configurations for power management
+  # for supported provider see README.md or ./internal/nodemanager/implementation folder
+  providers: []
+  # Example HP/Aruba PoE Switch:
+  # - name: root
+  #   ip: 192.168.1.138
+  #   type: hp-switch
+  #   credentials:
+  #     username: manager
+  #     password: manager
+  #   devices:
+  #     2:
+  #       name: cp0
+  #       group: controlplane
+  #     8:
+  #       name: w0
+  #       group: system-worker
+  #     10:
+  #       name: w1
+  #       group: default
+  
+  # Example Wake-on-LAN:
+  # - name: wol-broadcast
+  #   ip: 192.168.1.255
+  #   type: wol
+  #   devices:
+  #     1:
+  #       name: server-1
+  #       mac: "aa:bb:cc:dd:ee:ff"
+  #       group: wol-group

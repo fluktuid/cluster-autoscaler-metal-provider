@@ -1,0 +1,89 @@
+{{- if .Values.rbac.create -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "cluster-autoscaler-metal-provider.fullname" . }}
+  labels:
+    {{- include "cluster-autoscaler-metal-provider.labels" . | nindent 4 }}
+rules:
+  # Node operations: get, list, watch, update (for cordon), delete
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch", "update", "patch", "delete"]
+  # Pod operations: list pods on nodes, evict pods
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  # Pod eviction
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]
+  # DaemonSets, ReplicaSets, StatefulSets: needed to check pod ownership during drain
+  - apiGroups: ["apps"]
+    resources: ["daemonsets", "replicasets", "statefulsets"]
+    verbs: ["get", "list", "watch"]
+  # ReplicationControllers: needed for legacy workloads
+  - apiGroups: [""]
+    resources: ["replicationcontrollers"]
+    verbs: ["get", "list", "watch"]
+  # Jobs: needed to check pod ownership during drain
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch"]
+  # PodDisruptionBudgets: needed to respect PDBs during drain
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "cluster-autoscaler-metal-provider.fullname" . }}
+  labels:
+    {{- include "cluster-autoscaler-metal-provider.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "cluster-autoscaler-metal-provider.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cluster-autoscaler-metal-provider.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+{{- if .Values.leaderElection.enabled }}
+# Role for leader election in the deployment namespace
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "cluster-autoscaler-metal-provider.fullname" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cluster-autoscaler-metal-provider.labels" . | nindent 4 }}
+rules:
+  # Leases for leader election - only allows access to cluster-autoscaler-metal-provider lease
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["{{ include "cluster-autoscaler-metal-provider.fullname" . }}"]
+    verbs: ["get", "watch", "list", "update", "patch", "delete"]
+  # Allow creating the lease (resourceNames doesn't apply to create)
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "cluster-autoscaler-metal-provider.fullname" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cluster-autoscaler-metal-provider.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "cluster-autoscaler-metal-provider.fullname" . }}-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cluster-autoscaler-metal-provider.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- end }}
