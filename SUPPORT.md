@@ -82,11 +82,11 @@ Commercial support includes:
 
 Please follow our [Security Policy](https://github.com/luktuid/cluster-autoscaler-metal-provider/security/policy) for responsible disclosure.
 
-Report vulnerabilities to: viktor@farcic.com
+Report vulnerabilities to: luktuid
 
 ## Contributing
 
-If you'd like to contribute to DevOps AI Toolkit, please read our [Contributing Guide](https://github.com/luktuid/cluster-autoscaler-metal-provider/blob/main/CONTRIBUTING.md).
+If you'd like to contribute to Cluster Autoscaler Metal Provider, please read our [Contributing Guide](https://github.com/luktuid/cluster-autoscaler-metal-provider/blob/main/CONTRIBUTING.md).
 
 We welcome:
 - Bug fixes
