@@ -1,6 +1,56 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
-  ]
+    "config:recommended",
+    ":dependencyDashboard",
+    ":enableVulnerabilityAlertsWithLabel('security')"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "timezone": "Europe/Berlin",
+  "rangeStrategy": "bump",
+  "automerge": true,
+  "automergeType": "branch",
+  "automergeStrategy": "rebase",
+  "commitMessagePrefix": "chore(deps): ",
+  "commitBodyTable": true,
+  "dependencyDashboard": true,
+  "dependencyDashboardAutoclose": true,
+  "assignees": [
+    "@henryhst"
+  ],
+  "configMigration": true,
+  "platformCommit": "enabled",
+  "lockFileMaintenance": {
+    "enabled": true
+  },
+  "rebaseWhen": "behind-base-branch",
+  "patch": {
+    "groupName": "non-major dependencies",
+    "groupSlug": "minor-patch"
+  },
+  "minor": {
+    "groupName": "non-major dependencies",
+    "groupSlug": "minor-patch"
+  },
+  "kubernetes": {
+    "managerFilePatterns": [
+      "/\\.yaml$/"
+    ]
+  },
+  "vulnerabilityAlerts": {
+    "labels": [
+      "security"
+    ]
+  },
+  "major": {
+    "automerge": false,
+    "dependencyDashboardApproval": true,
+    "commitMessagePrefix": "chore(deps-major): ",
+    "labels": [
+      "dependencies",
+      "breaking"
+    ]
+  }
 }
