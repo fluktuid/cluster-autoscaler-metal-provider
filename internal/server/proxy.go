@@ -80,9 +80,6 @@ func (p *ProxyCloudProviderServer) getLeaderClient() (pb.CloudProviderClient, er
 	}
 
 	// Create new connection to leader
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
 	conn, err := grpc.NewClient(leaderAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	)

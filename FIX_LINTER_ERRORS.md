@@ -102,7 +102,8 @@ conn, err := grpc.NewClient(leaderAddr,
 - gRPC v1.x introduced `grpc.NewClient()` as replacement for `grpc.DialContext()`
 - `grpc.WithBlock()` is deprecated and not supported by `NewClient()`
 - The new client connects lazily by default (blocking behavior changed)
-- Context timeout still works for actual RPC calls
+- Context is no longer needed as a parameter (removed unused `ctx` and `cancel`)
+- Actual RPC calls still use context for timeouts
 - This is the recommended migration path per gRPC documentation
 
 **Note:** The removed `WithBlock()` option means the connection is established lazily on first RPC, not immediately. This is actually preferred for:
@@ -132,7 +133,7 @@ conn, err := grpc.NewClient(leaderAddr,
 3. **`internal/server/proxy.go`**
    - Changed `grpc.DialContext()` → `grpc.NewClient()`
    - Removed deprecated `grpc.WithBlock()` option
-   - Kept context (still used for overall timeout logic)
+   - Removed unused `ctx` and `cancel` variables (not needed by NewClient)
 
 ---
 
