@@ -12,8 +12,9 @@ import (
 type ProviderType string
 
 const (
-	ProviderTypeHPSwitch ProviderType = "hp-switch"
-	ProviderTypeWOL      ProviderType = "wol"
+	ProviderTypeHPSwitch    ProviderType = "hp-switch"
+	ProviderTypeUnifiSwitch ProviderType = "unifi-switch"
+	ProviderTypeWOL         ProviderType = "wol"
 )
 
 // DeviceInfo holds information about a managed device.
@@ -75,7 +76,7 @@ func (r *Registry) RegisterProvider(cfg ProviderConfig) error {
 	entry := &providerEntry{config: cfg}
 
 	switch cfg.Type {
-	case ProviderTypeHPSwitch:
+	case ProviderTypeHPSwitch, ProviderTypeUnifiSwitch:
 		poe, err := r.factory.CreatePoEController(cfg.Type, cfg)
 		if err != nil {
 			return fmt.Errorf("create poe controller: %w", err)
@@ -116,7 +117,7 @@ func (r *Registry) PowerOn(ctx context.Context, deviceName string) error {
 	r.mu.RUnlock()
 
 	switch entry.config.Type {
-	case ProviderTypeHPSwitch:
+	case ProviderTypeHPSwitch, ProviderTypeUnifiSwitch:
 		log.Info().Str("device", deviceName).Int("port", mapping.device.Port).Msg("enabling PoE")
 		return entry.poe.SetPortPoE(ctx, mapping.device.Port, true)
 	case ProviderTypeWOL:
@@ -139,7 +140,7 @@ func (r *Registry) PowerOff(ctx context.Context, deviceName string) error {
 	r.mu.RUnlock()
 
 	switch entry.config.Type {
-	case ProviderTypeHPSwitch:
+	case ProviderTypeHPSwitch, ProviderTypeUnifiSwitch:
 		log.Info().Str("device", deviceName).Int("port", mapping.device.Port).Msg("disabling PoE")
 		return entry.poe.SetPortPoE(ctx, mapping.device.Port, false)
 	case ProviderTypeWOL:
