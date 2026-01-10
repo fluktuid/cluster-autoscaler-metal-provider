@@ -76,7 +76,7 @@ func TestArubaClient_LoginLogout(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/rest/v1/login-sessions":
 			w.WriteHeader(http.StatusCreated)
-			w.Write([]byte(`{"cookie": "test-session-id", "status": "ok"}`))
+			_, _ = w.Write([]byte(`{"cookie": "test-session-id", "status": "ok"}`))
 		case r.Method == http.MethodDelete && r.URL.Path == "/rest/v1/login-sessions":
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -111,7 +111,7 @@ func TestArubaClient_SetPortPoE(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/rest/v1/login-sessions":
 			w.WriteHeader(http.StatusCreated)
-			w.Write([]byte(`{"cookie": "test-session-id"}`))
+			_, _ = w.Write([]byte(`{"cookie": "test-session-id"}`))
 		case r.Method == http.MethodPut && r.URL.Path == "/rest/v1/ports/8/poe":
 			receivedPort = "8"
 			w.WriteHeader(http.StatusOK)

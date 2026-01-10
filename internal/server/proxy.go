@@ -83,9 +83,8 @@ func (p *ProxyCloudProviderServer) getLeaderClient() (pb.CloudProviderClient, er
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	conn, err := grpc.DialContext(ctx, leaderAddr,
+	conn, err := grpc.NewClient(leaderAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithBlock(),
 	)
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "failed to connect to leader at %s: %v", leaderAddr, err)
