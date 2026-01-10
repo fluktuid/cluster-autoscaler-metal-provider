@@ -25,6 +25,51 @@ working on (participation wished):
 - auto-drain nodes on downscaling
 - gpu support _(in progress)_
 
+## Security
+
+This project implements multiple security best practices:
+
+- **Container Image Signing**: All released images are signed with [Cosign/Sigstore](https://sigstore.dev)
+- **SBOM (Software Bill of Materials)**: Each release includes SPDX and CycloneDX SBOMs
+- **Vulnerability Scanning**: Automated daily scans with [Trivy](https://github.com/aquasecurity/trivy)
+- **Dependency Scanning**: Go vulnerabilities checked with `govulncheck`
+- **Minimal Attack Surface**: Distroless base image with non-root user (UID 65532)
+- **Security Context**: Runs with dropped capabilities and read-only root filesystem
+
+### Verifying Container Images
+
+All released container images are signed with Cosign. To verify an image:
+
+```bash
+# Install cosign
+# https://docs.sigstore.dev/cosign/installation/
+
+# Verify the image signature (keyless verification)
+cosign verify \
+  --certificate-identity-regexp="https://github.com/fluktuid/cluster-autoscaler-metal-provider" \
+  --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
+  ghcr.io/fluktuid/cluster-autoscaler-metal-provider:v0.1.0
+
+# Verify and display the SBOM attestation
+cosign verify-attestation \
+  --type spdxjson \
+  --certificate-identity-regexp="https://github.com/fluktuid/cluster-autoscaler-metal-provider" \
+  --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
+  ghcr.io/fluktuid/cluster-autoscaler-metal-provider:v0.1.0
+```
+
+### Security Best Practices
+
+When deploying this provider:
+
+1. **Use Specific Image Tags**: Never use `latest` in production. Use semantic versions (e.g., `v0.1.0`)
+2. **Verify Image Signatures**: Always verify image signatures before deployment
+3. **Review SBOM**: Check the Software Bill of Materials for dependencies
+4. **Monitor Security Advisories**: Watch the GitHub Security tab for vulnerabilities
+5. **Credentials Management**: Consider using Kubernetes Secrets for provider credentials instead of ConfigMaps
+
+For security issues, see [SECURITY.md](SECURITY.md).
+
 ## Installation
 
 ### Prerequisites
@@ -50,6 +95,17 @@ The easiest way to install is using the Helm chart:
 ```bash
 helm upgrade --install metal-provider ./chart --values example/metal-provider.values.yaml
 ```
+
+Or install from the OCI registry:
+
+```bash
+# Install specific version (recommended)
+helm install metal-provider oci://ghcr.io/fluktuid/charts/cluster-autoscaler-metal-provider --version 0.1.0
+
+# Or latest version (not recommended for production)
+helm install metal-provider oci://ghcr.io/fluktuid/charts/cluster-autoscaler-metal-provider
+```
+
 ## Configuration
 
 The provider is configured using a YAML file (default `/config.yaml`) or via Helm values.
