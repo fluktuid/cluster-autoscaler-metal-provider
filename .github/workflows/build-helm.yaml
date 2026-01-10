@@ -22,7 +22,7 @@ jobs:
           version: v3.14.0
 
       - name: Lint Helm chart
-        run: helm lint charts/
+        run: helm lint chart/
 
   package:
     needs: lint
@@ -53,13 +53,13 @@ jobs:
 
       - name: Update chart version
         run: |
-          sed -i "s/^version:.*/version: ${{ steps.chart_version.outputs.version }}/" charts/Chart.yaml
-          sed -i "s/^appVersion:.*/appVersion: \"${{ steps.chart_version.outputs.version }}\"/" charts/Chart.yaml
+          sed -i "s/^version:.*/version: ${{ steps.chart_version.outputs.version }}/" chart/Chart.yaml
+          sed -i "s/^appVersion:.*/appVersion: \"${{ steps.chart_version.outputs.version }}\"/" chart/Chart.yaml
 
       - name: Package Helm chart
         run: |
           mkdir -p dist
-          helm package charts -d dist
+          helm package chart -d dist
 
       - name: Upload chart artifact
         uses: actions/upload-artifact@v4
@@ -89,11 +89,11 @@ jobs:
           version: v3.14.0
 
       - name: Template Helm chart
-        run: helm template cluster-autoscaler-metal-provider charts/ --debug
+        run: helm template cluster-autoscaler-metal-provider chart/ --debug
 
       - name: Template with custom values
         run: |
-          helm template cluster-autoscaler-metal-provider charts/ \
+          helm template cluster-autoscaler-metal-provider chart/ \
             --set replicaCount=3 \
             --set image.tag=v1.0.0 \
             --set leaderElection.enabled=true \
