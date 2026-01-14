@@ -190,7 +190,7 @@ func (c *PoEStateChecker) CheckAll(ctx context.Context) map[string]StateMismatch
 		}
 
 		// Skip WOL devices as they don't support state queries
-		if providerType != ProviderTypeHPSwitch {
+		if providerType != ProviderTypeHPSwitch && providerType != ProviderTypeUnifiSwitch {
 			continue
 		}
 

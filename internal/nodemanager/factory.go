@@ -51,6 +51,20 @@ func (f *DefaultControllerFactory) CreatePoEController(providerType ProviderType
 			return nil, err
 		}
 		return &poeControllerAdapter{impl: impl}, nil
+	case ProviderTypeUnifiSwitch:
+		impl, err := implementation.NewAuthenticatedUnifiClient(
+			fmt.Sprintf("https://%s", config.Address),
+			config.Username,
+			config.Password,
+			implementation.UnifiClientOptions{
+				Timeout:         10 * time.Second,
+				InsecureSkipTLS: true,
+			},
+		)
+		if err != nil {
+			return nil, err
+		}
+		return &poeControllerAdapter{impl: impl}, nil
 	default:
 		return nil, fmt.Errorf("unsupported PoE provider type: %s", providerType)
 	}
