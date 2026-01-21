@@ -1,0 +1,75 @@
+suite: RBAC
+templates:
+  - templates/rbac.yaml
+
+tests:
+  - it: renders_four_documents_by_default
+    asserts:
+      - hasDocuments:
+          count: 4
+
+  - it: document0_is_clusterrole_by_default
+    documentIndex: 0
+    asserts:
+      - isAPIVersion:
+          of: rbac.authorization.k8s.io/v1
+      - isKind:
+          of: ClusterRole
+
+  - it: document1_is_clusterrolebinding_by_default
+    documentIndex: 1
+    asserts:
+      - isAPIVersion:
+          of: rbac.authorization.k8s.io/v1
+      - isKind:
+          of: ClusterRoleBinding
+
+  - it: document2_is_role_by_default_when_leader_election_enabled
+    documentIndex: 2
+    asserts:
+      - isAPIVersion:
+          of: rbac.authorization.k8s.io/v1
+      - isKind:
+          of: Role
+
+  - it: document3_is_rolebinding_by_default_when_leader_election_enabled
+    documentIndex: 3
+    asserts:
+      - isAPIVersion:
+          of: rbac.authorization.k8s.io/v1
+      - isKind:
+          of: RoleBinding
+
+  - it: renders_only_two_documents_when_leader_election_disabled
+    set:
+      leaderElection:
+        enabled: false
+    asserts:
+      - hasDocuments:
+          count: 2
+
+  - it: document0_is_clusterrole_when_leader_election_disabled
+    set:
+      leaderElection:
+        enabled: false
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: ClusterRole
+
+  - it: document1_is_clusterrolebinding_when_leader_election_disabled
+    set:
+      leaderElection:
+        enabled: false
+    documentIndex: 1
+    asserts:
+      - isKind:
+          of: ClusterRoleBinding
+
+  - it: renders_no_rbac_when_rbac_create_is_false
+    set:
+      rbac:
+        create: false
+    asserts:
+      - hasDocuments:
+          count: 0

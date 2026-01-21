@@ -1,0 +1,43 @@
+suite: Service
+templates:
+  - templates/service.yaml
+
+tests:
+  - it: renders_grpc_service_with_default_values
+    asserts:
+      - isKind:
+          of: Service
+      - isAPIVersion:
+          of: v1
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports[0].name
+          value: grpc
+      - equal:
+          path: spec.ports[0].port
+          value: 50051
+      - equal:
+          path: spec.ports[0].targetPort
+          value: grpc
+      - equal:
+          path: spec.ports[0].protocol
+          value: TCP
+
+  - it: allows_overriding_service_type_and_ports
+    set:
+      service:
+        type: LoadBalancer
+        port: 1234
+        targetPort: 9999
+    asserts:
+      - equal:
+          path: spec.type
+          value: LoadBalancer
+      - equal:
+          path: spec.ports[0].port
+          value: 1234
+      - equal:
+          path: spec.ports[0].targetPort
+          value: 9999

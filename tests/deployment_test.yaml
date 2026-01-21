@@ -1,0 +1,56 @@
+suite: Deployment
+templates:
+  - templates/deployment.yaml
+
+tests:
+  - it: renders_a_deployment_with_default_replicaCount_and_ports
+    asserts:
+      - isKind:
+          of: Deployment
+      - isAPIVersion:
+          of: apps/v1
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].name
+          value: grpc
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].containerPort
+          value: 50051
+      - equal:
+          path: spec.template.spec.containers[0].imagePullPolicy
+          value: IfNotPresent
+
+  - it: uses_chart_appVersion_when_image_tag_is_empty
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/fluktuid/cluster-autoscaler-metal-provider:1.0.0
+
+  - it: uses_explicit_image_tag_when_set
+    set:
+      image:
+        tag: "9.9.9"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/fluktuid/cluster-autoscaler-metal-provider:9.9.9
+
+  - it: applies_security_context_defaults
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.seccompProfile.type
+          value: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+          value: false
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.capabilities.drop[0]
+          value: ALL

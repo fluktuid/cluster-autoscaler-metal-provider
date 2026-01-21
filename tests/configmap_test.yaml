@@ -1,0 +1,49 @@
+suite: ConfigMap
+templates:
+  - templates/configmap.yaml
+
+tests:
+  - it: renders_configmap_and_excludes_nodeGroups_and_providers_by_default
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ConfigMap
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^\s*nodeGroups:'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^\s*providers:'
+
+  - it: includes_nodeGroups_block_when_set
+    set:
+      config:
+        nodeGroups:
+          default:
+            min: 0
+            max: 1
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^\s*nodeGroups:'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^\s*default:'
+
+  - it: includes_providers_block_when_set
+    set:
+      config:
+        providers:
+          - name: wol-broadcast
+            ip: 192.168.1.255
+            type: wol
+            devices:
+              "1":
+                name: server-1
+                mac: aa:bb:cc:dd:ee:ff
+                group: default
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^\s*providers:'

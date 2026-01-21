@@ -1,0 +1,33 @@
+suite: PodDisruptionBudget
+templates:
+  - templates/pdb.yaml
+
+tests:
+  - it: renders_pdb_by_default_with_maxUnavailable
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: PodDisruptionBudget
+      - isAPIVersion:
+          of: policy/v1
+      - equal:
+          path: spec.maxUnavailable
+          value: "10%"
+
+  - it: does_not_render_pdb_when_disabled
+    set:
+      podDisruptionBudget:
+        enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: allows_integer_maxUnavailable
+    set:
+      podDisruptionBudget:
+        maxUnavailable: 1
+    asserts:
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
