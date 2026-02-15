@@ -259,7 +259,7 @@ func (r *Registry) GetDevicePoEState(ctx context.Context, deviceName string) (bo
 	r.mu.RUnlock()
 
 	switch entry.config.Type {
-	case ProviderTypeHPSwitch:
+	case ProviderTypeHPSwitch, ProviderTypeUnifiSwitch:
 		return entry.poe.GetPortPoE(ctx, mapping.device.Port)
 	case ProviderTypeWOL:
 		return false, fmt.Errorf("WOL devices don't support PoE state queries")

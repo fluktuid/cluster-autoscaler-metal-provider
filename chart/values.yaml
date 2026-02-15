@@ -90,6 +90,14 @@ lease:
   # Create the Lease resource
   create: true
 
+# Optional: use a Secret for provider credentials instead of storing them in the ConfigMap.
+# When set, METAL_PROVIDER_USERNAME and METAL_PROVIDER_PASSWORD are mounted from this Secret.
+# In your config.providers, leave credentials empty or omit them; the app will use these env values.
+credentialsSecret:
+  # name: ""  # e.g. metal-provider-credentials
+  # usernameKey: username
+  # passwordKey: password
+
 # cluster-autoscaler-metal-provider configuration
 config:
   # Node groups define scaling limits for cluster-autoscaler

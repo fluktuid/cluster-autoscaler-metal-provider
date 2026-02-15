@@ -13,6 +13,9 @@ type Store interface {
 	NodeGroups() []NodeGroup
 	// NodeGroupForNode returns the NodeGroup for a given node.
 	NodeGroupForNode(nodeName string) (NodeGroup, error)
+	// SyncWithCluster updates the store state from the Kubernetes cluster (e.g. which nodes are active).
+	// Called by Refresh and at startup so NodeGroupTargetSize/NodeGroupNodes stay accurate.
+	SyncWithCluster(ctx context.Context) error
 }
 
 // NodeGroup represents a group of nodes that can scale together.

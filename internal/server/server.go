@@ -328,9 +328,14 @@ func (s *CloudProviderServer) Cleanup(ctx context.Context, req *pb.CleanupReques
 	return &pb.CleanupResponse{}, nil
 }
 
-// Refresh refreshes the provider state.
+// Refresh refreshes the provider state. Called by cluster-autoscaler before each main loop.
+// We sync active nodes from the cluster so NodeGroupTargetSize and NodeGroupNodes stay accurate.
 func (s *CloudProviderServer) Refresh(ctx context.Context, req *pb.RefreshRequest) (*pb.RefreshResponse, error) {
 	log.Debug().Msg("Refresh called")
+	if err := s.store.SyncWithCluster(ctx); err != nil {
+		log.Warn().Err(err).Msg("SyncWithCluster failed during Refresh")
+		// Return success so CA continues; state may be slightly stale until next Refresh
+	}
 	return &pb.RefreshResponse{}, nil
 }
 
@@ -365,6 +370,9 @@ func (s *CloudProviderServer) NodeGroupGetOptions(ctx context.Context, req *pb.N
 }
 
 // NodeGroupDecreaseTargetSize decreases the target size of a node group.
+// Cluster-autoscaler uses this as a hint; the actual scale-down is done via NodeGroupDeleteNodes
+// (drain + power off). We do not maintain a separate "target size" — Size() is the count of
+// active nodes, so we acknowledge the request and rely on DeleteNodes to perform the removal.
 func (s *CloudProviderServer) NodeGroupDecreaseTargetSize(ctx context.Context, req *pb.NodeGroupDecreaseTargetSizeRequest) (*pb.NodeGroupDecreaseTargetSizeResponse, error) {
 	log.Info().Str("id", req.GetId()).Int32("delta", req.GetDelta()).Msg("NodeGroupDecreaseTargetSize called")
 	return &pb.NodeGroupDecreaseTargetSizeResponse{}, nil

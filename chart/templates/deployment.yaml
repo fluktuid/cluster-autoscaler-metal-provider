@@ -51,6 +51,18 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
+            {{- if and .Values.credentialsSecret .Values.credentialsSecret.name }}
+            - name: METAL_PROVIDER_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.credentialsSecret.name }}
+                  key: {{ .Values.credentialsSecret.usernameKey | default "username" }}
+            - name: METAL_PROVIDER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.credentialsSecret.name }}
+                  key: {{ .Values.credentialsSecret.passwordKey | default "password" }}
+            {{- end }}
           volumeMounts:
             - name: config
               mountPath: /config.yaml

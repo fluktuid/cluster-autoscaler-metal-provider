@@ -165,6 +165,15 @@
         "debug": { "type": "boolean", "default": false }
       }
     },
+    "credentialsSecret": {
+      "type": "object",
+      "description": "Optional Secret for provider credentials (mounted as METAL_PROVIDER_USERNAME / METAL_PROVIDER_PASSWORD)",
+      "properties": {
+        "name": { "type": "string", "description": "Secret name" },
+        "usernameKey": { "type": "string", "default": "username" },
+        "passwordKey": { "type": "string", "default": "password" }
+      }
+    },
     "podDisruptionBudget": {
       "type": "object",
       "additionalProperties": true,

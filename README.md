@@ -66,7 +66,7 @@ When deploying this provider:
 2. **Verify Image Signatures**: Always verify image signatures before deployment
 3. **Review SBOM**: Check the Software Bill of Materials for dependencies
 4. **Monitor Security Advisories**: Watch the GitHub Security tab for vulnerabilities
-5. **Credentials Management**: Consider using Kubernetes Secrets for provider credentials instead of ConfigMaps
+5. **Credentials Management**: Prefer Kubernetes Secrets for provider credentials (see [Credentials from Kubernetes Secret](#credentials-from-kubernetes-secret)) instead of storing them in the ConfigMap
 
 For security issues, see [SECURITY.md](SECURITY.md).
 
@@ -153,6 +153,41 @@ providers:
         name: "node-3"
         group: "metal-pool-2"
 ```
+
+### Credentials from Kubernetes Secret
+
+To avoid storing provider credentials in the ConfigMap, you can use a Kubernetes Secret and mount it as environment variables:
+
+1. Create a Secret with keys `username` and `password` (or custom keys):
+
+   ```bash
+   kubectl create secret generic metal-provider-credentials \
+     --from-literal=username=admin \
+     --from-literal=password=your-secret-password
+   ```
+
+2. When using the Helm chart, set `credentialsSecret` in your values and leave `credentials` empty in `config.providers`:
+
+   ```yaml
+   credentialsSecret:
+     name: metal-provider-credentials
+     usernameKey: username   # optional, default: username
+     passwordKey: password   # optional, default: password
+
+   config:
+     providers:
+       - name: "switch-01"
+         ip: "192.168.1.2"
+         type: "aruba"   # or hp-switch
+         # credentials left empty; app uses METAL_PROVIDER_USERNAME / METAL_PROVIDER_PASSWORD from the Secret
+         credentials:
+           username: ""
+           password: ""
+         devices:
+           1: { name: "node-3", group: "metal-pool-2" }
+   ```
+
+   The application reads `METAL_PROVIDER_USERNAME` and `METAL_PROVIDER_PASSWORD` from the environment when a provider's credentials are empty.
 
 ## Contributing
 

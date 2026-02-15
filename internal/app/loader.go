@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 
 	"github.com/rs/zerolog/log"
@@ -220,12 +221,26 @@ func (l *Loader) loadProviders(cfg config.AppConfig) error {
 }
 
 func (l *Loader) buildProviderConfig(provider config.ProviderConfig) nodemanager.ProviderConfig {
+	// Support "aruba" as alias for "hp-switch" (README example uses type: "aruba")
+	providerType := provider.Type
+	if providerType == "aruba" {
+		providerType = "hp-switch"
+	}
+	username := provider.Credentials.Username
+	password := provider.Credentials.Password
+	// Allow credentials from environment (e.g. Kubernetes secret mounted as env)
+	if username == "" {
+		username = os.Getenv("METAL_PROVIDER_USERNAME")
+	}
+	if password == "" {
+		password = os.Getenv("METAL_PROVIDER_PASSWORD")
+	}
 	providerCfg := nodemanager.ProviderConfig{
 		Name:     provider.Name,
-		Type:     nodemanager.ProviderType(provider.Type),
+		Type:     nodemanager.ProviderType(providerType),
 		Address:  provider.IP,
-		Username: provider.Credentials.Username,
-		Password: provider.Credentials.Password,
+		Username: username,
+		Password: password,
 		Devices:  make(map[string]nodemanager.DeviceInfo),
 	}
 

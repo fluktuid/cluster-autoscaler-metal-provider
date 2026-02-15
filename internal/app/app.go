@@ -99,6 +99,13 @@ func NewWithOverrides(configPath string) (*App, error) {
 	// Setup config reload handler
 	configManager.OnReload(app.onConfigReload)
 
+	// Sync store with cluster once at startup so NodeGroupTargetSize/NodeGroupNodes are correct after restart
+	if app.k8sClient != nil && app.nodeStore != nil {
+		if err := app.nodeStore.SyncWithCluster(context.Background()); err != nil {
+			log.Warn().Err(err).Msg("initial SyncWithCluster failed, cluster state may be stale until first Refresh")
+		}
+	}
+
 	return app, nil
 }
 
