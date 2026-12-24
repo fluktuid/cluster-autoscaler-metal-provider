@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -41,9 +42,10 @@ type App struct {
 	configManager *config.Manager
 
 	// Core components
-	registry   *nodemanager.Registry
-	nodeStore  *store.NodeStore
-	grpcServer *grpc.Server
+	registry     *nodemanager.Registry
+	nodeStore    *store.NodeStore
+	grpcServer   *grpc.Server
+	grpcServerMu sync.RWMutex
 
 	// Multi-cluster support
 	multiClusterMgr *multicluster.Manager
@@ -339,24 +341,10 @@ func (a *App) runSingleCluster(ctx context.Context) error {
 			Msg("PoE state checker started")
 	}
 
-	// Setup gRPC server
+	// Create the listener once. A fresh gRPC server is created for each
+	// leadership term; grpc.Server cannot be reused after Stop/GracefulStop.
 	serverCfg := a.toServerConfig()
 	grpcService := server.NewCloudProviderServer(serverCfg, a.nodeStore)
-
-	var serverOpts []grpc.ServerOption
-	var interceptors []grpc.UnaryServerInterceptor
-	if a.fallback != nil {
-		interceptors = append(interceptors, a.fallbackLeaderInterceptor)
-	}
-	if a.metrics != nil {
-		interceptors = append(interceptors, a.metricsInterceptor)
-	}
-	if len(interceptors) != 0 {
-		serverOpts = append(serverOpts, grpc.ChainUnaryInterceptor(interceptors...))
-	}
-	a.grpcServer = grpc.NewServer(serverOpts...)
-	pb.RegisterCloudProviderServer(a.grpcServer, grpcService)
-	grpc_health_v1.RegisterHealthServer(a.grpcServer, health.NewServer())
 
 	// Start gRPC server
 	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", a.cfg.Server.Port))
@@ -366,11 +354,11 @@ func (a *App) runSingleCluster(ctx context.Context) error {
 
 	// Handle leader election if enabled
 	if a.cfg.Kubernetes.LeaderElection.Enabled && a.k8sClient != nil {
-		if err := a.startWithLeaderElection(ctx, lis); err != nil {
+		if err := a.startWithLeaderElection(ctx, lis, grpcService); err != nil {
 			return err
 		}
 	} else {
-		go a.serveGRPC(lis)
+		a.startGRPC(lis, grpcService)
 	}
 
 	log.Info().Int("port", a.cfg.Server.Port).Msg("gRPC server started")
@@ -399,13 +387,43 @@ func (a *App) createPowerAPI() nodemanager.PowerAPI {
 	return powerAPI
 }
 
-func (a *App) serveGRPC(lis net.Listener) {
-	if err := a.grpcServer.Serve(lis); err != nil {
-		log.Error().Err(err).Msg("gRPC server error")
+func (a *App) newGRPCServer(grpcService *server.CloudProviderServer, serving bool) (*grpc.Server, *health.Server) {
+	var serverOpts []grpc.ServerOption
+	var interceptors []grpc.UnaryServerInterceptor
+	if a.fallback != nil {
+		interceptors = append(interceptors, a.fallbackLeaderInterceptor)
 	}
+	if a.metrics != nil {
+		interceptors = append(interceptors, a.metricsInterceptor)
+	}
+	if len(interceptors) != 0 {
+		serverOpts = append(serverOpts, grpc.ChainUnaryInterceptor(interceptors...))
+	}
+	grpcServer := grpc.NewServer(serverOpts...)
+	pb.RegisterCloudProviderServer(grpcServer, grpcService)
+	healthServer := health.NewServer()
+	status := grpc_health_v1.HealthCheckResponse_NOT_SERVING
+	if serving {
+		status = grpc_health_v1.HealthCheckResponse_SERVING
+	}
+	healthServer.SetServingStatus("", status)
+	grpc_health_v1.RegisterHealthServer(grpcServer, healthServer)
+	return grpcServer, healthServer
 }
 
-func (a *App) startWithLeaderElection(ctx context.Context, lis net.Listener) error {
+func (a *App) startGRPC(lis net.Listener, grpcService *server.CloudProviderServer) {
+	grpcServer, _ := a.newGRPCServer(grpcService, true)
+	a.grpcServerMu.Lock()
+	a.grpcServer = grpcServer
+	a.grpcServerMu.Unlock()
+	go func() {
+		if err := grpcServer.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+			log.Error().Err(err).Msg("gRPC server error")
+		}
+	}()
+}
+
+func (a *App) startWithLeaderElection(ctx context.Context, lis net.Listener, grpcService *server.CloudProviderServer) error {
 	leCfg := a.cfg.Kubernetes.LeaderElection
 
 	leaderConfig := k8s.LeaderElectionConfig{
@@ -440,7 +458,15 @@ func (a *App) startWithLeaderElection(ctx context.Context, lis net.Listener) err
 			go a.fallback.Run(ctx)
 		}
 		log.Info().Msg("started leading, starting gRPC server")
-		go a.serveGRPC(lis)
+		grpcServer, _ := a.newGRPCServer(grpcService, true)
+		a.grpcServerMu.Lock()
+		a.grpcServer = grpcServer
+		a.grpcServerMu.Unlock()
+		go func() {
+			if err := grpcServer.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+				log.Error().Err(err).Msg("gRPC server error")
+			}
+		}()
 		if a.poeChecker != nil {
 			a.poeChecker.Start(ctx)
 		}
@@ -448,7 +474,18 @@ func (a *App) startWithLeaderElection(ctx context.Context, lis net.Listener) err
 
 	a.leaderElector.OnStoppedLeading(func() {
 		log.Info().Msg("stopped leading")
-		a.grpcServer.GracefulStop()
+		a.fallbackMu.Lock()
+		a.fallbackLeader = nil
+		a.fallbackMu.Unlock()
+		a.grpcServerMu.Lock()
+		grpcServer := a.grpcServer
+		a.grpcServer = nil
+		a.grpcServerMu.Unlock()
+		if grpcServer != nil {
+			// Stop immediately so in-flight autoscaler RPCs receive an unavailable
+			// response instead of waiting through a stale leadership term.
+			grpcServer.Stop()
+		}
 		if a.poeChecker != nil {
 			a.poeChecker.Stop()
 		}
@@ -503,8 +540,12 @@ func (a *App) Shutdown() error {
 	}
 
 	// Stop gRPC server
-	if a.grpcServer != nil {
-		a.grpcServer.GracefulStop()
+	a.grpcServerMu.Lock()
+	grpcServer := a.grpcServer
+	a.grpcServer = nil
+	a.grpcServerMu.Unlock()
+	if grpcServer != nil {
+		grpcServer.GracefulStop()
 	}
 
 	// Stop PoE checker

@@ -38,7 +38,7 @@ spec:
               protocol: TCP
           args:
             - -config=/config.yaml
-          {{- if .Values.config.nodeManager.fallback.enabled }}
+          {{- if .Values.leaderElection.enabled }}
           # Only the leader serves gRPC; do not route traffic to followers.
           readinessProbe:
             grpc:
