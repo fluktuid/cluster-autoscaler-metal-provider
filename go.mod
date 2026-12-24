@@ -2,6 +2,8 @@ module github.com/tuxig/cluster-autoscaler-metal-provider
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/paultyng/go-unifi v1.34.0
