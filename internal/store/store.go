@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/rs/zerolog/log"
+	corev1 "k8s.io/api/core/v1"
 
 	nodeCleaner "github.com/tuxig/cluster-autoscaler-metal-provider/internal/nodeCleaner"
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/server"
@@ -19,6 +20,7 @@ type NodeStore struct {
 	power       server.PowerAPI
 	nodeCleaner nodeCleaner.NodeCleanerAPI
 	nodeLister  nodeCleaner.NodeListerAPI
+	fallback    *FallbackController
 }
 
 // NewNodeStore creates a new NodeStore with a power controller.
@@ -79,10 +81,16 @@ func (s *NodeStore) UpdateGroup(id string, devices []string, minSize, maxSize in
 
 	// Check if group exists and preserve active nodes
 	existingNodes := make(map[string]bool)
+	existingPending := make(map[string]bool)
 	if existing, ok := s.groups[id]; ok {
+		existing.opMu.Lock()
+		defer existing.opMu.Unlock()
 		existing.mu.RLock()
 		for node := range existing.nodes {
 			existingNodes[node] = true
+		}
+		for node := range existing.pending {
+			existingPending[node] = true
 		}
 		existing.mu.RUnlock()
 	}
@@ -95,9 +103,13 @@ func (s *NodeStore) UpdateGroup(id string, devices []string, minSize, maxSize in
 
 	// Only keep nodes that are still in the device list
 	activeNodes := make(map[string]bool)
+	pendingNodes := make(map[string]bool)
 	for node := range existingNodes {
 		if deviceSet[node] {
 			activeNodes[node] = true
+			if existingPending[node] {
+				pendingNodes[node] = true
+			}
 		}
 	}
 
@@ -105,8 +117,10 @@ func (s *NodeStore) UpdateGroup(id string, devices []string, minSize, maxSize in
 		id:          id,
 		devices:     devices,
 		nodes:       activeNodes,
+		pending:     pendingNodes,
 		power:       s.power,
 		nodeCleaner: s.nodeCleaner,
+		fallback:    s.fallback,
 		minSize:     minSize,
 		maxSize:     maxSize,
 	}
@@ -164,8 +178,10 @@ func (s *NodeStore) RegisterGroup(id string, devices []string, minSize, maxSize 
 		id:          id,
 		devices:     devices,
 		nodes:       make(map[string]bool),
+		pending:     make(map[string]bool),
 		power:       s.power,
 		nodeCleaner: s.nodeCleaner,
+		fallback:    s.fallback,
 		minSize:     minSize,
 		maxSize:     maxSize,
 	}
@@ -223,9 +239,11 @@ func (s *NodeStore) NodeGroupForNode(nodeName string) (server.NodeGroup, error) 
 	for _, ng := range s.groups {
 		for _, device := range ng.devices {
 			if strings.HasSuffix(nodeName, device) || device == nodeName {
-				// Track this node as active
-				ng.markActive(device)
-				log.Debug().Str("node", nodeName).Str("group", ng.id).Str("device", device).Msg("found node group by device match, marked active")
+				// A late-joining retired node must not inflate the desired target.
+				if ng.fallback == nil || !ng.fallback.isRetiring(ng.id, device) {
+					ng.markActive(device)
+				}
+				log.Debug().Str("node", nodeName).Str("group", ng.id).Str("device", device).Msg("found node group by device match")
 				return ng, nil
 			}
 		}
@@ -235,14 +253,45 @@ func (s *NodeStore) NodeGroupForNode(nodeName string) (server.NodeGroup, error) 
 	return nil, server.ErrNodeNotFound
 }
 
+// ValidateNodeGroupIdentities ensures that CA can match each registered node to
+// the device ID returned by NodeGroupNodes. CA compares these values exactly.
+func (s *NodeStore) ValidateNodeGroupIdentities(ctx context.Context, groupID string) error {
+	lister, ok := s.nodeLister.(interface {
+		ListNodeObjects(context.Context) ([]corev1.Node, error)
+	})
+	if !ok {
+		return fmt.Errorf("Kubernetes node identity lookup is unavailable")
+	}
+	nodes, err := lister.ListNodeObjects(ctx)
+	if err != nil {
+		return fmt.Errorf("list Kubernetes nodes for identity validation: %w", err)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	group, ok := s.groups[groupID]
+	if !ok {
+		return fmt.Errorf("node group not found: %s", groupID)
+	}
+	for _, node := range nodes {
+		device := group.extractDeviceName(node.Name)
+		if device != "" && node.Spec.ProviderID != device {
+			return fmt.Errorf("node %s has providerID %q; expected %q for node group %s", node.Name, node.Spec.ProviderID, device, groupID)
+		}
+	}
+	return nil
+}
+
 // NodeGroupHandler implements server.NodeGroup.
 type NodeGroupHandler struct {
+	opMu        sync.Mutex // serializes power, drain, and reconciliation operations
 	mu          sync.RWMutex
 	id          string
 	devices     []string        // all possible devices in this group
-	nodes       map[string]bool // currently active nodes
+	nodes       map[string]bool // registered or requested devices
+	pending     map[string]bool // powered on but not yet seen in Kubernetes
 	power       server.PowerAPI
 	nodeCleaner nodeCleaner.NodeCleanerAPI
+	fallback    *FallbackController
 	minSize     int
 	maxSize     int
 }
@@ -271,13 +320,30 @@ func (h *NodeGroupHandler) MaxSize() int {
 
 // Increase powers on additional devices.
 func (h *NodeGroupHandler) Increase(ctx context.Context, count int) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
 
-	// Find devices that are not currently active
-	var available []string
+	// Do not hold the state lock during external power operations: autoscaler
+	// read RPCs must remain responsive if the hardware or API is slow.
+	var clusterNodes []corev1.Node
+	if h.fallback != nil {
+		var err error
+		clusterNodes, err = h.fallback.nodeObjects(ctx)
+		if err != nil {
+			return fmt.Errorf("list nodes before power on: %w", err)
+		}
+	}
+	h.mu.RLock()
+	var inactive []string
 	for _, device := range h.devices {
 		if !h.nodes[device] {
+			inactive = append(inactive, device)
+		}
+	}
+	h.mu.RUnlock()
+	var available []string
+	for _, device := range inactive {
+		if h.fallback == nil || h.fallback.eligible(ctx, h.id, device, clusterNodes) {
 			available = append(available, device)
 		}
 	}
@@ -291,12 +357,33 @@ func (h *NodeGroupHandler) Increase(ctx context.Context, count int) error {
 		device := available[i]
 		log.Info().Str("group", h.id).Str("device", device).Msg("powering on device")
 
+		if h.fallback != nil {
+			if err := h.fallback.begin(ctx, h.id, device); err != nil {
+				return err
+			}
+			// Reserve the target even if the power call times out; its outcome may be unknown.
+			h.mu.Lock()
+			h.nodes[device] = true
+			h.pending[device] = true
+			h.mu.Unlock()
+		}
 		if err := h.power.PowerOn(ctx, device); err != nil {
 			log.Error().Err(err).Str("device", device).Msg("failed to power on device")
 			return fmt.Errorf("failed to power on %s: %w", device, err)
 		}
+		if h.fallback != nil {
+			if err := h.fallback.issued(ctx, h.id, device); err != nil {
+				return err
+			}
+		}
 
+		h.mu.Lock()
 		h.nodes[device] = true
+		if h.pending == nil {
+			h.pending = make(map[string]bool)
+		}
+		h.pending[device] = true
+		h.mu.Unlock()
 	}
 
 	return nil
@@ -306,10 +393,19 @@ func (h *NodeGroupHandler) Increase(ctx context.Context, count int) error {
 // It first drains and removes the node from the cluster before powering off.
 // Returns error if draining fails - this is reported back to cluster-autoscaler.
 func (h *NodeGroupHandler) Delete(ctx context.Context, nodes []string) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
 
 	log.Info().Str("group", h.id).Strs("nodes", nodes).Msg("Delete called for nodes")
+
+	if h.fallback != nil {
+		for _, node := range nodes {
+			device := h.extractDeviceName(node)
+			if device != "" && h.fallback.deleteBlocked(h.id, device) {
+				return fmt.Errorf("node %s is involved in an unfinished fallback", node)
+			}
+		}
+	}
 
 	for _, node := range nodes {
 		// Extract device name from node name
@@ -337,13 +433,26 @@ func (h *NodeGroupHandler) Delete(ctx context.Context, nodes []string) error {
 		}
 
 		log.Info().Str("group", h.id).Str("device", device).Str("node", node).Msg("powering off device")
+		if h.fallback != nil {
+			if err := h.fallback.beforeDelete(ctx, h.id, device); err != nil {
+				return err
+			}
+		}
 
 		if err := h.power.PowerOff(ctx, device); err != nil {
 			log.Error().Err(err).Str("device", device).Msg("failed to power off device")
 			return fmt.Errorf("failed to power off %s: %w", device, err)
 		}
 
+		if h.fallback != nil {
+			if err := h.fallback.forget(ctx, h.id, device); err != nil {
+				return err
+			}
+		}
+		h.mu.Lock()
 		delete(h.nodes, device)
+		delete(h.pending, device)
+		h.mu.Unlock()
 		log.Info().Str("group", h.id).Str("device", device).Str("node", node).Msg("node successfully removed and device powered off")
 	}
 
@@ -366,17 +475,27 @@ func (h *NodeGroupHandler) Nodes() []string {
 // SyncNodes updates the active nodes list based on actual running nodes.
 // This matches node names against configured devices using suffix matching.
 func (h *NodeGroupHandler) SyncNodes(activeNodes []string) {
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	// Clear current state
-	h.nodes = make(map[string]bool)
+	// A requested device may take minutes to register. Do not lose the
+	// target size just because it is not in the Kubernetes node list yet.
+	h.nodes = make(map[string]bool, len(h.pending))
+	for device := range h.pending {
+		h.nodes[device] = true
+	}
 
 	// Match active nodes to devices
 	for _, nodeName := range activeNodes {
 		for _, device := range h.devices {
 			if device == nodeName || strings.HasSuffix(nodeName, device) {
+				if h.fallback != nil && h.fallback.isRetiring(h.id, device) {
+					break
+				}
 				h.nodes[device] = true
+				delete(h.pending, device)
 				log.Debug().Str("group", h.id).Str("node", nodeName).Str("device", device).Msg("synced active node")
 				break
 			}
@@ -388,6 +507,8 @@ func (h *NodeGroupHandler) SyncNodes(activeNodes []string) {
 
 // hasNode checks if a node belongs to this group.
 func (h *NodeGroupHandler) hasNode(nodeName string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	for node := range h.nodes {
 		if node == nodeName || strings.HasSuffix(nodeName, node) {
 			return true

@@ -34,6 +34,7 @@ type PoEStateChecker struct {
 	desiredStates map[string]*DeviceState
 	mu            sync.RWMutex
 	stopCh        chan struct{}
+	stopOnce      sync.Once
 	wg            sync.WaitGroup
 }
 
@@ -158,7 +159,7 @@ func (c *PoEStateChecker) Start(ctx context.Context) {
 
 // Stop stops the periodic checking.
 func (c *PoEStateChecker) Stop() {
-	close(c.stopCh)
+	c.stopOnce.Do(func() { close(c.stopCh) })
 	c.wg.Wait()
 	log.Info().Msg("PoE state checker stopped")
 }

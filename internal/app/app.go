@@ -8,12 +8,17 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/health"
+	grpc_health_v1 "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/status"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -21,6 +26,7 @@ import (
 
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/config"
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/k8s"
+	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/multicluster"
 	drainer "github.com/tuxig/cluster-autoscaler-metal-provider/internal/nodeCleaner"
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/nodemanager"
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/observability"
@@ -39,11 +45,17 @@ type App struct {
 	nodeStore  *store.NodeStore
 	grpcServer *grpc.Server
 
+	// Multi-cluster support
+	multiClusterMgr *multicluster.Manager
+
 	// Optional components
-	poeChecker    *nodemanager.PoEStateChecker
-	k8sClient     kubernetes.Interface
-	leaderElector *k8s.LeaderElector
-	leaderCancel  context.CancelFunc
+	poeChecker     *nodemanager.PoEStateChecker
+	fallback       *store.FallbackController
+	fallbackMu     sync.RWMutex
+	fallbackLeader context.Context
+	k8sClient      kubernetes.Interface
+	leaderElector  *k8s.LeaderElector
+	leaderCancel   context.CancelFunc
 
 	// Observability
 	metrics *observability.Metrics
@@ -86,9 +98,11 @@ func NewWithOverrides(configPath string) (*App, error) {
 		return nil, fmt.Errorf("init observability: %w", err)
 	}
 
-	// Initialize Kubernetes client (optional)
-	if err := app.initKubernetes(); err != nil {
-		log.Warn().Err(err).Msg("kubernetes client not available, some features disabled")
+	// Initialize Kubernetes client (optional, single-cluster mode only)
+	if !cfg.IsMultiCluster() {
+		if err := app.initKubernetes(); err != nil {
+			log.Warn().Err(err).Msg("kubernetes client not available, some features disabled")
+		}
 	}
 
 	// Initialize node manager components
@@ -158,15 +172,54 @@ func (a *App) initKubernetes() error {
 }
 
 func (a *App) initNodeManager() error {
-	// Create power API wrapper
+	if a.cfg.NodeManager.Fallback.Enabled {
+		if a.cfg.IsMultiCluster() {
+			return fmt.Errorf("boot fallback is not supported in multi-cluster mode")
+		}
+		if a.k8sClient == nil || !a.cfg.Kubernetes.LeaderElection.Enabled || !a.cfg.Kubernetes.DrainNodes {
+			return fmt.Errorf("boot fallback requires Kubernetes access, leader election and node draining")
+		}
+	}
+	// Create power API wrapper.
 	powerAPI := a.createPowerAPI()
 
+	// Multi-cluster mode
+	if a.cfg.IsMultiCluster() {
+		return a.initMultiCluster(powerAPI)
+	}
+
+	// Single-cluster mode (backwards compatible)
+	return a.initSingleCluster(powerAPI)
+}
+
+func (a *App) initMultiCluster(basePowerAPI nodemanager.PowerAPI) error {
+	log.Info().Int("clusters", len(a.cfg.Clusters)).Msg("initializing multi-cluster mode")
+
+	// Load shared providers first
+	loader := NewLoader(a.registry, nil, a.metrics)
+	if err := loader.LoadProviders(a.cfg); err != nil {
+		return fmt.Errorf("load shared providers: %w", err)
+	}
+
+	mgr := multicluster.NewManager(a.registry, a.metrics)
+	if err := mgr.Initialize(a.cfg, basePowerAPI); err != nil {
+		return fmt.Errorf("initialize multi-cluster manager: %w", err)
+	}
+
+	a.multiClusterMgr = mgr
+	return nil
+}
+
+func (a *App) initSingleCluster(powerAPI nodemanager.PowerAPI) error {
 	// Create drainer if enabled - default to NoOp implementations
 	var drainerAPI drainer.NodeCleanerAPI = &drainer.NoOpNodeCleaner{}
 	var nodeLister drainer.NodeListerAPI = &drainer.NoOpNodeLister{}
 
 	log.Info().Bool("drainNodes", a.cfg.Kubernetes.DrainNodes).Bool("hasK8sClient", a.k8sClient != nil).Msg("initializing node manager")
 
+	if a.k8sClient != nil {
+		nodeLister = drainer.NewNodeLister(a.k8sClient)
+	}
 	if a.cfg.Kubernetes.DrainNodes && a.k8sClient != nil {
 		drainerCfg := drainer.Config{
 			GracePeriodSeconds: 30,
@@ -177,7 +230,6 @@ func (a *App) initNodeManager() error {
 		}
 		d := drainer.New(a.k8sClient, drainerCfg)
 		drainerAPI = d
-		nodeLister = drainer.NewNodeLister(a.k8sClient)
 		log.Info().Msg("using real Drainer for node drain and removal")
 	} else {
 		log.Warn().Msg("nodes will NOT be drained or removed from cluster")
@@ -192,26 +244,32 @@ func (a *App) initNodeManager() error {
 		return fmt.Errorf("load node config: %w", err)
 	}
 
-	// Initialize PoE checker if enabled
-	if a.cfg.NodeManager.PoEChecker.Enabled {
+	if a.cfg.NodeManager.Fallback.Enabled {
+		var err error
+		a.fallback, err = store.NewFallbackController(a.nodeStore, a.registry, a.k8sClient, a.cfg.NodeManager.Fallback)
+		if err != nil {
+			return fmt.Errorf("configure boot fallback: %w", err)
+		}
+	} else if a.cfg.NodeManager.PoEChecker.Enabled {
 		opts := nodemanager.PoEStateCheckerOptions{
 			Interval:      a.cfg.NodeManager.PoEChecker.Interval,
 			BootTimeout:   a.cfg.NodeManager.BootRetry.Timeout,
 			MaxRetries:    a.cfg.NodeManager.BootRetry.MaxRetries,
 			RetryInterval: a.cfg.NodeManager.BootRetry.RetryInterval,
 		}
-
-		var nodeListerAPI nodemanager.NodeListerAPI
+		var lister nodemanager.NodeListerAPI
 		if a.k8sClient != nil {
-			nodeListerAPI = &k8sNodeLister{client: a.k8sClient}
+			lister = &k8sNodeLister{client: a.k8sClient}
 		}
-
-		a.poeChecker = nodemanager.NewPoEStateCheckerWithOptions(a.registry, nodeListerAPI, opts)
+		a.poeChecker = nodemanager.NewPoEStateCheckerWithOptions(a.registry, lister, opts)
 	}
 	return nil
 }
 
 func (a *App) onConfigReload(cfg config.AppConfig) error {
+	if a.fallback != nil || cfg.NodeManager.Fallback.Enabled {
+		return fmt.Errorf("fallback configuration changes require a provider restart")
+	}
 	a.cfg = cfg
 
 	// Reload providers and devices
@@ -240,8 +298,41 @@ func (a *App) Run(ctx context.Context) error {
 		log.Warn().Err(err).Msg("config watcher not started")
 	}
 
+	// Multi-cluster mode
+	if a.multiClusterMgr != nil {
+		return a.runMultiCluster(ctx)
+	}
+
+	// Single-cluster mode
+	return a.runSingleCluster(ctx)
+}
+
+func (a *App) runMultiCluster(ctx context.Context) error {
+	// Sync state with all clusters
+	a.multiClusterMgr.SyncWithClusters(ctx)
+
+	// Start all cluster gRPC servers
+	if err := a.multiClusterMgr.Start(); err != nil {
+		return fmt.Errorf("start multi-cluster servers: %w", err)
+	}
+
+	for name, cluster := range a.multiClusterMgr.Clusters() {
+		log.Info().Str("cluster", name).Int("port", cluster.Port).Msg("cluster gRPC server started")
+	}
+
+	// Wait for shutdown signal
+	return a.waitForShutdown(ctx)
+}
+
+func (a *App) runSingleCluster(ctx context.Context) error {
+	if a.k8sClient != nil {
+		if err := a.nodeStore.SyncWithCluster(ctx); err != nil {
+			return fmt.Errorf("sync node groups before serving: %w", err)
+		}
+	}
+
 	// Start PoE checker
-	if a.poeChecker != nil {
+	if a.poeChecker != nil && !a.cfg.Kubernetes.LeaderElection.Enabled {
 		a.poeChecker.Start(ctx)
 		log.Info().
 			Dur("interval", a.cfg.NodeManager.PoEChecker.Interval).
@@ -252,13 +343,20 @@ func (a *App) Run(ctx context.Context) error {
 	serverCfg := a.toServerConfig()
 	grpcService := server.NewCloudProviderServer(serverCfg, a.nodeStore)
 
-	// Add metrics interceptor if enabled
 	var serverOpts []grpc.ServerOption
+	var interceptors []grpc.UnaryServerInterceptor
+	if a.fallback != nil {
+		interceptors = append(interceptors, a.fallbackLeaderInterceptor)
+	}
 	if a.metrics != nil {
-		serverOpts = append(serverOpts, grpc.UnaryInterceptor(a.metricsInterceptor))
+		interceptors = append(interceptors, a.metricsInterceptor)
+	}
+	if len(interceptors) != 0 {
+		serverOpts = append(serverOpts, grpc.ChainUnaryInterceptor(interceptors...))
 	}
 	a.grpcServer = grpc.NewServer(serverOpts...)
 	pb.RegisterCloudProviderServer(a.grpcServer, grpcService)
+	grpc_health_v1.RegisterHealthServer(a.grpcServer, health.NewServer())
 
 	// Start gRPC server
 	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", a.cfg.Server.Port))
@@ -325,6 +423,22 @@ func (a *App) startWithLeaderElection(ctx context.Context, lis net.Listener) err
 	a.leaderElector = k8s.NewLeaderElector(a.k8sClient, leaderConfig)
 
 	a.leaderElector.OnStartedLeading(func(ctx context.Context) {
+		if a.fallback != nil {
+			if err := a.fallback.Initialize(ctx); err != nil {
+				log.Error().Err(err).Msg("cannot load fallback state; relinquishing leadership")
+				leaderCancel()
+				return
+			}
+			if err := a.nodeStore.SyncWithCluster(ctx); err != nil {
+				log.Error().Err(err).Msg("cannot reconcile fallback state; relinquishing leadership")
+				leaderCancel()
+				return
+			}
+			a.fallbackMu.Lock()
+			a.fallbackLeader = ctx
+			a.fallbackMu.Unlock()
+			go a.fallback.Run(ctx)
+		}
 		log.Info().Msg("started leading, starting gRPC server")
 		go a.serveGRPC(lis)
 		if a.poeChecker != nil {
@@ -373,6 +487,11 @@ func (a *App) Shutdown() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	// Stop multi-cluster manager
+	if a.multiClusterMgr != nil {
+		a.multiClusterMgr.Stop()
+	}
+
 	// Stop leader election
 	if a.leaderCancel != nil {
 		a.leaderCancel()
@@ -412,6 +531,21 @@ func (a *App) Shutdown() error {
 
 	log.Info().Msg("shutdown complete")
 	return nil
+}
+
+// fallbackLeaderInterceptor cancels in-flight RPCs when leadership is lost.
+func (a *App) fallbackLeaderInterceptor(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
+	a.fallbackMu.RLock()
+	leader := a.fallbackLeader
+	a.fallbackMu.RUnlock()
+	if leader == nil || leader.Err() != nil {
+		return nil, status.Error(codes.Unavailable, "fallback leader unavailable")
+	}
+	requestCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(leader, cancel)
+	defer stop()
+	return handler(requestCtx, req)
 }
 
 func (a *App) metricsInterceptor(

@@ -10,6 +10,29 @@ data:
     # Configuration for cluster-autoscaler-metal-provider
     # Generated from Helm values
 
+    {{- if .Values.config.nodeManager }}
+    {{- $nodeManager := deepCopy .Values.config.nodeManager }}
+    {{- if $nodeManager.fallback.enabled }}
+    {{- $name := default (printf "%s-fallback-state" (include "cluster-autoscaler-metal-provider.fullname" .)) $nodeManager.fallback.stateConfigMap }}
+    {{- $_ := set $nodeManager.fallback "stateConfigMap" $name }}
+    {{- end }}
+    nodeManager:
+      {{- toYaml $nodeManager | nindent 6 }}
+    {{- end }}
+    {{- if .Values.config.nodeManager.fallback.enabled }}
+    {{- if not .Values.leaderElection.enabled }}
+    {{- fail "boot fallback requires leaderElection.enabled=true" }}
+    {{- end }}
+    server:
+      port: {{ .Values.server.port }}
+      debug: {{ .Values.server.debug }}
+    kubernetes:
+      drainNodes: true
+      leaderElection:
+        enabled: true
+        leaseName: {{ include "cluster-autoscaler-metal-provider.fullname" . | quote }}
+    {{- end }}
+
     {{- if .Values.config.nodeGroups }}
     nodeGroups:
       {{- toYaml .Values.config.nodeGroups | nindent 6 }}

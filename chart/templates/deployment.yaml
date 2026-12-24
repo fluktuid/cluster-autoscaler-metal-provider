@@ -38,6 +38,14 @@ spec:
               protocol: TCP
           args:
             - -config=/config.yaml
+          {{- if .Values.config.nodeManager.fallback.enabled }}
+          # Only the leader serves gRPC; do not route traffic to followers.
+          readinessProbe:
+            grpc:
+              port: {{ .Values.server.port }}
+            periodSeconds: 5
+            timeoutSeconds: 2
+          {{- end }}
           env:
             - name: POD_NAME
               valueFrom:

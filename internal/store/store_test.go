@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/nodeCleaner"
+	drainer "github.com/tuxig/cluster-autoscaler-metal-provider/internal/nodeCleaner"
 )
 
 // mockPowerAPI implements server.PowerAPI for testing.
@@ -62,7 +62,7 @@ func TestNodeStore_RegisterAndGet(t *testing.T) {
 func TestNodeGroupHandler_IncreaseAndDelete(t *testing.T) {
 	power := &mockPowerAPI{}
 	// Use NoOpNodeCleaner to avoid Kubernetes client dependency in test
-	noopCleaner := &nodeCleaner.NoOpNodeCleaner{}
+	noopCleaner := &drainer.NoOpNodeCleaner{}
 	store := NewNodeStoreWithNodeCleaner(power, noopCleaner)
 
 	store.RegisterGroup("test-group", []string{"node-1", "node-2", "node-3"}, 0, 3)

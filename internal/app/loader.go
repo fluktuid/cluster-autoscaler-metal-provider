@@ -49,6 +49,12 @@ func (l *Loader) Load(cfg config.AppConfig) error {
 	return nil
 }
 
+// LoadProviders loads only the shared providers (no node groups).
+// Used in multi-cluster mode where node groups are per-cluster.
+func (l *Loader) LoadProviders(cfg config.AppConfig) error {
+	return l.loadProviders(cfg)
+}
+
 // Reload updates the configuration with changes.
 func (l *Loader) Reload(cfg config.AppConfig) error {
 	log.Info().Msg("applying configuration changes")

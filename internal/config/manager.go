@@ -22,6 +22,7 @@ type Manager struct {
 	callbacks []ReloadCallback
 	watcher   *fsnotify.Watcher
 	stopCh    chan struct{}
+	stopOnce  sync.Once
 }
 
 // NewManager creates a new configuration manager.
@@ -85,10 +86,12 @@ func (m *Manager) Start() error {
 
 // Stop stops watching the config file.
 func (m *Manager) Stop() {
-	close(m.stopCh)
-	if m.watcher != nil {
-		m.watcher.Close()
-	}
+	m.stopOnce.Do(func() {
+		close(m.stopCh)
+		if m.watcher != nil {
+			m.watcher.Close()
+		}
+	})
 }
 
 // Reload manually reloads the configuration.

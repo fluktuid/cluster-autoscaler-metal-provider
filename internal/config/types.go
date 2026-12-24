@@ -6,10 +6,10 @@ import "time"
 // AppConfig is the root configuration structure that includes all settings.
 // This can be loaded from a config file (ConfigMap) or overridden via environment variables.
 type AppConfig struct {
-	// Server configuration
+	// Server configuration (single-cluster mode)
 	Server ServerConfig `yaml:"server"`
 
-	// Kubernetes configuration
+	// Kubernetes configuration (single-cluster mode)
 	Kubernetes KubernetesConfig `yaml:"kubernetes"`
 
 	// NodeManager configuration (PoE checker, boot retries, etc.)
@@ -18,11 +18,82 @@ type AppConfig struct {
 	// Observability configuration (metrics, tracing)
 	Observability ObservabilityConfig `yaml:"observability"`
 
-	// NodeGroups defines settings for each node group
+	// NodeGroups defines settings for each node group (single-cluster mode)
 	NodeGroups map[string]NodeGroupConfig `yaml:"nodeGroups"`
 
 	// Providers is a list of power providers (switches, WOL broadcasters)
 	Providers []ProviderConfig `yaml:"providers"`
+
+	// Clusters defines multiple clusters for multi-cluster mode.
+	// When set, Server/Kubernetes/NodeGroups above are ignored in favor
+	// of per-cluster settings. Providers are shared across all clusters.
+	Clusters []ClusterConfig `yaml:"clusters,omitempty"`
+}
+
+// IsMultiCluster returns true if multi-cluster mode is configured.
+func (c AppConfig) IsMultiCluster() bool {
+	return len(c.Clusters) > 0
+}
+
+// ClusterConfig holds the configuration for a single cluster in multi-cluster mode.
+type ClusterConfig struct {
+	// Name is a unique identifier for this cluster.
+	Name string `yaml:"name"`
+
+	// Priority determines which cluster gets nodes first when contending
+	// for shared devices. Higher values mean higher priority.
+	Priority int `yaml:"priority"`
+
+	// Port for this cluster's gRPC server.
+	Port int `yaml:"port"`
+
+	// Kubernetes configuration for this cluster.
+	Kubernetes KubernetesConfig `yaml:"kubernetes"`
+
+	// Bootstrap configuration for node lifecycle management.
+	Bootstrap BootstrapConfig `yaml:"bootstrap,omitempty"`
+
+	// NodeGroups defines settings for each node group in this cluster.
+	// Devices may overlap with other clusters (shared node pool).
+	NodeGroups map[string]NodeGroupConfig `yaml:"nodeGroups"`
+}
+
+// BootstrapConfig holds settings for node bootstrap/reset lifecycle hooks.
+type BootstrapConfig struct {
+	// GRPC configuration for gRPC-based bootstrap/reset.
+	GRPC GRPCBootstrapConfig `yaml:"grpc,omitempty"`
+	// Webhook configuration for HTTP-based bootstrap/reset.
+	Webhook WebhookBootstrapConfig `yaml:"webhook,omitempty"`
+}
+
+// GRPCBootstrapConfig holds connection settings for bootstrap/reset over gRPC.
+type GRPCBootstrapConfig struct {
+	// Target is the gRPC service address, for example host:port.
+	Target string `yaml:"target,omitempty"`
+	// Insecure disables TLS for the bootstrap gRPC connection.
+	Insecure bool `yaml:"insecure,omitempty"`
+	// Timeout is the default timeout for bootstrap/reset RPCs.
+	Timeout time.Duration `yaml:"timeout,omitempty"`
+}
+
+// WebhookBootstrapConfig holds webhook URLs for bootstrap/reset.
+type WebhookBootstrapConfig struct {
+	// JoinURL is called (POST) when a node needs to join this cluster.
+	JoinURL string `yaml:"joinURL,omitempty"`
+	// ResetURL is called (POST) when a node needs to leave this cluster.
+	ResetURL string `yaml:"resetURL,omitempty"`
+	// Headers are additional HTTP headers sent with webhook requests.
+	Headers map[string]string `yaml:"headers,omitempty"`
+	// Timeout for webhook HTTP requests. Defaults to 5 minutes.
+	Timeout time.Duration `yaml:"timeout,omitempty"`
+}
+
+// WorkloadPriorityConfig holds settings for workload-based priority tie-breaking.
+type WorkloadPriorityConfig struct {
+	// Enabled enables workload-based priority when cluster priorities are equal.
+	Enabled bool `yaml:"enabled"`
+	// RefreshInterval is how often to re-evaluate pending workload priorities.
+	RefreshInterval time.Duration `yaml:"refreshInterval"`
 }
 
 // ServerConfig holds gRPC server settings.
@@ -67,6 +138,21 @@ type NodeManagerConfig struct {
 	PoEChecker PoECheckerConfig `yaml:"poeChecker"`
 	// BootRetry configuration
 	BootRetry BootRetryConfig `yaml:"bootRetry"`
+	// Fallback replaces devices that fail to register and become Ready.
+	Fallback FallbackConfig `yaml:"fallback"`
+}
+
+// FallbackConfig configures durable, single-cluster boot fallback.
+// Automatic shutdown of a never-registered device requires an external fencing guarantee.
+type FallbackConfig struct {
+	Enabled                   bool          `yaml:"enabled"`
+	Interval                  time.Duration `yaml:"interval"`
+	BootTimeout               time.Duration `yaml:"bootTimeout"`
+	ReadyDuration             time.Duration `yaml:"readyDuration"`
+	Cooldown                  time.Duration `yaml:"cooldown"`
+	MaxAttempts               int           `yaml:"maxAttempts"`
+	StateConfigMap            string        `yaml:"stateConfigMap"`
+	AllowUnregisteredPowerOff bool          `yaml:"allowUnregisteredPowerOff"`
 }
 
 // PoECheckerConfig holds PoE state checking settings.
@@ -215,6 +301,14 @@ func DefaultConfig() AppConfig {
 				Timeout:       5 * time.Minute,
 				MaxRetries:    3,
 				RetryInterval: 2 * time.Minute,
+			},
+			Fallback: FallbackConfig{
+				Interval:       time.Minute,
+				BootTimeout:    5 * time.Minute,
+				ReadyDuration:  time.Minute,
+				Cooldown:       time.Hour,
+				MaxAttempts:    3,
+				StateConfigMap: "metal-provider-fallback-state",
 			},
 		},
 		Observability: ObservabilityConfig{

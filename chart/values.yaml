@@ -92,6 +92,20 @@ lease:
 
 # cluster-autoscaler-metal-provider configuration
 config:
+  nodeManager:
+    fallback:
+      # Requires leader election and switch-controlled devices. Disabled by default.
+      enabled: false
+      interval: 1m
+      bootTimeout: 5m
+      readyDuration: 1m
+      cooldown: 1h
+      maxAttempts: 3
+      # Empty uses a release-specific name.
+      stateConfigMap: ""
+      # Only set true if an external fence prevents late registration/workloads.
+      allowUnregisteredPowerOff: false
+
   # Node groups define scaling limits for cluster-autoscaler
   nodeGroups: {}
     # controlplane: # please do not autoscale the controlplane 

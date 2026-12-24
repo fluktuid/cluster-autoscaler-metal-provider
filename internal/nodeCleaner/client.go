@@ -2,9 +2,12 @@ package drainer
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/rs/zerolog/log"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/tuxig/cluster-autoscaler-metal-provider/internal/k8s"
@@ -100,6 +103,27 @@ func NewNodeListerFromKubeconfig(kubeconfigPath string) (*NodeLister, error) {
 		return nil, err
 	}
 	return NewNodeLister(client), nil
+}
+
+// ListNodeObjects returns nodes including their provider IDs for identity validation.
+func (l *NodeLister) ListNodeObjects(ctx context.Context) ([]corev1.Node, error) {
+	if l.client == nil {
+		return nil, fmt.Errorf("Kubernetes node client is unavailable")
+	}
+	nodes, err := l.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return nodes.Items, nil
+}
+
+// DeleteNodeWithUID removes only the drained node instance, never a replacement
+// that happened to register with the same name.
+func (l *NodeLister) DeleteNodeWithUID(ctx context.Context, name string, uid types.UID) error {
+	if l.client == nil || uid == "" {
+		return fmt.Errorf("node client and UID are required")
+	}
+	return l.client.CoreV1().Nodes().Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
 }
 
 // ListNodes returns all node names currently in the cluster.

@@ -13,6 +13,9 @@ type Store interface {
 	NodeGroups() []NodeGroup
 	// NodeGroupForNode returns the NodeGroup for a given node.
 	NodeGroupForNode(nodeName string) (NodeGroup, error)
+	// ValidateNodeGroupIdentities fails closed if Kubernetes node identities do not
+	// match the instance IDs reported to the autoscaler.
+	ValidateNodeGroupIdentities(ctx context.Context, groupID string) error
 }
 
 // NodeGroup represents a group of nodes that can scale together.

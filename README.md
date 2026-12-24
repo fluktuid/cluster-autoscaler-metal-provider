@@ -23,6 +23,7 @@ working on (participation wished):
 - extend [cluster-autoscaler](https://github.com/kubernetes/autoscaler/tree/master/cluster-autoscaler) to scale bare-metal nodes
 - multiple node-groups
 - auto-drain nodes on downscaling
+- opt-in [boot fallback and device quarantine](doc/BOOT_FALLBACK.md) for switch-controlled nodes
 - gpu support _(in progress)_
 
 ## Security
@@ -157,3 +158,16 @@ providers:
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
+
+## Development
+
+Common local automation entry points:
+
+```bash
+make test
+make test-config
+make lint
+make ci
+```
+
+For production-oriented feature ideas and prioritization for on-prem environments, see [doc/ON_PREM_FEATURE_ROADMAP.md](doc/ON_PREM_FEATURE_ROADMAP.md).

@@ -103,6 +103,9 @@ func (s *CloudProviderServer) NodeGroupIncreaseSize(ctx context.Context, req *pb
 		return nil, status.Errorf(codes.NotFound, "node group not found: %v", err)
 	}
 
+	if err := s.store.ValidateNodeGroupIdentities(ctx, req.GetId()); err != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "node identity validation failed: %v", err)
+	}
 	if err := ng.Increase(ctx, int(req.GetDelta())); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to increase node group: %v", err)
 	}
@@ -117,6 +120,17 @@ func (s *CloudProviderServer) NodeGroupDeleteNodes(ctx context.Context, req *pb.
 	ng, err := s.store.NodeGroup(req.GetId())
 	if err != nil {
 		return nil, status.Errorf(codes.NotFound, "node group not found: %v", err)
+	}
+
+	// A fake node is a cloud instance, not proof that a Kubernetes node with
+	// the same name is absent. Never drain it as though it were a real node.
+	for _, n := range req.GetNodes() {
+		if n != nil && n.GetAnnotations()["k8s.io/cluster-autoscaler/fake-node-reason"] != "" {
+			return nil, status.Errorf(codes.FailedPrecondition, "refusing to delete synthetic node %q; verify its Kubernetes and power state manually", n.GetName())
+		}
+	}
+	if err := s.store.ValidateNodeGroupIdentities(ctx, req.GetId()); err != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "node identity validation failed: %v", err)
 	}
 
 	// Convert ExternalGrpcNode to node names
@@ -143,6 +157,9 @@ func (s *CloudProviderServer) NodeGroupNodes(ctx context.Context, req *pb.NodeGr
 		return nil, status.Errorf(codes.NotFound, "node group not found: %v", err)
 	}
 
+	if err := s.store.ValidateNodeGroupIdentities(ctx, req.GetId()); err != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "node identity validation failed: %v", err)
+	}
 	nodes := ng.Nodes()
 	instances := make([]*pb.Instance, 0, len(nodes))
 	for _, node := range nodes {

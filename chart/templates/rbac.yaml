@@ -69,6 +69,15 @@ rules:
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["create"]
+  {{- if .Values.config.nodeManager.fallback.enabled }}
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ .Values.config.nodeManager.fallback.stateConfigMap | default (printf "%s-fallback-state" (include "cluster-autoscaler-metal-provider.fullname" .)) | quote }}]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
